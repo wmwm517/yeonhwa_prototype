@@ -1,0 +1,108 @@
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #0c0812;
+}
+
+body {
+  color: #f3e2cc;
+  font-family: "Pretendard", "Malgun Gothic", "맑은 고딕", "Apple SD Gothic Neo", sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: none;            /* 터치로 화면이 스크롤·확대되지 않게 */
+  overscroll-behavior: none;
+}
+
+/* 게임 화면: 캔버스 크기는 game.js가 기기 픽셀에 맞춰 정한다.
+   브라우저가 다시 늘리더라도 흐려지지 않도록 최근접 보간을 강제한다 */
+#screen {
+  position: fixed;
+  left: 0;
+  top: 0;
+  display: block;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+  cursor: crosshair;
+}
+
+#hud {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  pointer-events: none;
+}
+
+#help {
+  font-size: 13px;
+  line-height: 1.65;
+  padding: 6px 11px;
+  background: rgba(12, 6, 16, 0.6);
+  border: 1px solid rgba(201, 160, 74, 0.35);
+  border-radius: 6px;
+}
+#help b { color: #e8c070; font-weight: 700; }
+#help .sub { font-size: 12px; opacity: 0.75; }
+
+#debugBtn {
+  pointer-events: auto;
+  font: 700 12px/1 ui-monospace, Consolas, monospace;
+  letter-spacing: 0.08em;
+  padding: 8px 12px;
+  color: #f3e2cc;
+  background: rgba(12, 6, 16, 0.6);
+  border: 1px solid rgba(243, 226, 204, 0.45);
+  border-radius: 6px;
+  cursor: pointer;
+}
+#debugBtn.on {
+  color: #140a10;
+  background: #c9a04a;
+  border-color: #c9a04a;
+}
+
+/* ── 모바일 터치 버튼 ─────────────────────────────── */
+#touch {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: none;
+  justify-content: space-between;
+  align-items: flex-end;
+  padding: 0 18px calc(18px + env(safe-area-inset-bottom));
+  pointer-events: none;
+}
+body.touch #touch { display: flex; }
+body.touch #help .sub { display: none; }
+
+#touch .pad {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+#touch button {
+  pointer-events: auto;
+  width: 66px;
+  height: 66px;
+  border-radius: 50%;
+  border: 2px solid rgba(243, 226, 204, 0.5);
+  background: rgba(20, 10, 24, 0.55);
+  color: #f3e2cc;
+  font: 700 15px/1 "Pretendard", "Malgun Gothic", sans-serif;
+  touch-action: none;
+}
+#touch button.big { width: 78px; height: 78px; }
+#touch button.on {
+  color: #140a10;
+  background: rgba(201, 160, 74, 0.85);
+  border-color: #c9a04a;
+}

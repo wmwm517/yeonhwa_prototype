@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>연화 — 전투 프로토타입</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nanum+Myeongjo:wght@700;800&display=swap">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="stage">
+    <canvas id="game" width="960" height="540"></canvas>
+    <canvas id="hud"></canvas>
+  </div>
+
+  <!-- 빌드 없이 file:// 로 바로 열리도록 일반 스크립트로 순서대로 불러온다 -->
+  <script src="asset/ui_slices/layout.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/util.js"></script>
+  <script src="js/input.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/sprite.js"></script>
+  <script src="js/assets.js"></script>
+  <script src="js/level.js"></script>
+  <!-- 맵: 불러오는 순서가 맵 번호 (1 · 2 · 3 · 4) -->
+  <script src="js/maps/bridge.js"></script>
+  <script src="js/maps/garden.js"></script>
+  <script src="js/maps/hall.js"></script>
+  <!-- 맵 4 잠입·탈출: 진행 규칙(EscapeMode)을 먼저 불러온다 -->
+  <script src="js/escape.js"></script>
+  <script src="js/maps/escape.js"></script>
+  <script src="js/fx.js"></script>
+  <script src="js/smoke.js"></script>
+  <script src="js/player.js"></script>
+  <script src="js/enemy.js"></script>
+  <script src="js/hud.js"></script>
+  <script src="js/game.js"></script>
+</body>
+</html>
