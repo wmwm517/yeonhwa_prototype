@@ -11,8 +11,9 @@ html, body {
   top: 50%;
   transform: translate(-50%, -50%);
   cursor: none;
+  overflow: hidden;   /* 맵 4 컷신 클로즈업: 확대된 #game 캔버스가 무대 밖으로 비어져 나오지 않게 */
 }
-#game, #hud {
+#game, #post, #hud {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -22,4 +23,8 @@ html, body {
 #game {
   image-rendering: pixelated;
   image-rendering: crisp-edges;
+}
+/* 화면 후처리 셰이더 (js/post.js): 게임 캔버스를 읽어 화면 해상도로 다시 그린다. 켜지면 #game은 숨는다 */
+#post {
+  pointer-events: none;
 }

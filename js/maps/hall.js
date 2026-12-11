@@ -51,6 +51,7 @@ function ellipseDots(ctx, cx, cy, rx, ry, col, a0 = 0, a1 = TAU) {
 
 class HallLevel extends Level {
   build() {
+    this.kit = KIT.hall;   // 기단 · 병풍 벽 · 승강판 · 잔교 · 불씨 도랑 색 (js/stage.js)
     this.ventColor = '#d8c0a4';
     this.sky = this.buildSky();
     this.far = this.buildFar();
@@ -318,17 +319,25 @@ class HallLevel extends Level {
   }
 
   // ── 월드 정적 레이어 (배우 뒤) ─────────────────────────
+  // 여러 층 궁궐: 꼭대기 대들보 · 위층 회랑 · 대청마루 · 지하 기계실 · 맨 아래 불씨 도랑.
+  // 층 마루 · 기단(장대석) · 병풍 벽 · 관문 탑은 stage.js 키트가, 회랑 · 반닫이 · 앙부일구 · 천장은 여기서 그린다
   buildWorld() {
-    const W = this.width, gy = this.groundY, D = this.D;
-    const [c, x] = U.makeCanvas(W, 540);
-    this.drawDial(x, D.dial, gy);
-    this.drawRailing(x, W, gy);
-    for (const p of D.walkways) this.drawGallery(x, p, gy);
+    const W = this.width, H = this.height, gy = this.groundY, D = this.D, K = this.kit;
+    const [c, x] = U.makeCanvas(W, H);
+    for (const b of D.backs || []) this.drawKitBack(x, b, K);   // 지하 기계실 · 대청 아래 방
+    this.drawDial(x, D.dial, D.dial.base == null ? gy : D.dial.base);
+    for (const p of D.walkways) if (!p.crumble) this.drawGallery(x, p, (sx) => this.surfaceBelow(sx, p.y + 20).y);
     this.drawFloor(x, W, gy);
-    for (const cr of D.crates) for (let s = 0; s < cr.stack; s++) this.drawChest(x, cr.x, gy - 46 * (s + 1));
+    this.bakeKit(x);
+    for (const v of this.vents) {   // 바닥 증기 구멍 (층마다)
+      const vx = v.x, fy = v.y;
+      PX.rect(x, vx - 15, fy + 31, 30, 16, '#140a06');
+      PX.rect(x, vx - 16, fy + 30, 32, 1, HD.gold);
+      for (let k = vx - 12; k < vx + 12; k += 4) PX.rect(x, k, fy + 32, 2, 14, '#5e4420');
+    }
+    for (const cr of D.crates) for (let s = 0; s < cr.stack; s++) this.drawChest(x, cr.x, (cr.y == null ? gy : cr.y) - 46 * (s + 1));
     this.drawCeiling(x, W);
-    this.drawGate(x, 0, gy, 1);
-    this.drawGate(x, W - 72, gy, -1);
+    this.bakeTallFrame(x, K, [{ left: 0, y: D.doors.entry.y, dir: 1 }, { left: W - 72, y: D.doors.exit.y, dir: -1 }]);
     return c;
   }
 
@@ -382,7 +391,7 @@ class HallLevel extends Level {
     }
   }
 
-  // 1층 마루 뒤 계자난간
+  // 1층 마루 뒤 계자난간 (맵 5 TempleLevel이 물려받아 쓴다)
   drawRailing(x, W, gy) {
     const top = gy - 30;
     for (let i = 0; i < W; i += 56) {
@@ -404,13 +413,15 @@ class HallLevel extends Level {
   }
 
   // 위층 회랑: 둥근 붉은 기둥, 단청 띠, 계자난간, 아래에 청사초롱
-  drawGallery(x, p, gy) {
-    const y = p.y, len = p.x2 - p.x1;
+  // foot: 기둥이 내려가 닿는 높이 (숫자, 또는 기둥 x → 그 아래 층 높이)
+  drawGallery(x, p, foot) {
+    const y = p.y, len = p.x2 - p.x1, footAt = typeof foot === 'function' ? foot : () => foot;
     const n = Math.max(2, Math.round((len - 32) / 150) + 1);
     const sup = [];
     for (let i = 0; i < n; i++) sup.push(Math.round(p.x1 + 16 + ((len - 32) * i) / (n - 1)));
     for (let i = 0; i < sup.length - 1; i++) drawChungsa(x, Math.round((sup[i] + sup[i + 1]) / 2), y + 15, 8, this.hangLanterns);
     for (const sx of sup) {
+      const gy = footAt(sx);
       PX.rect(x, sx - 8, y + 14, 16, gy - y - 14, HD.lac);
       PX.rect(x, sx - 8, y + 14, 3, gy - y - 14, HD.lacHi);
       PX.rect(x, sx - 3, y + 14, 2, gy - y - 14, HD.lacMid);
@@ -446,8 +457,9 @@ class HallLevel extends Level {
 
   // 대청마루 · 머름 단청 · 돌 기단과 황동 증기관
   drawFloor(x, W, gy) {
-    PX.rect(x, 0, gy + 28, W, 540 - gy - 28, HD.stoneDk);
-    for (let yy = gy + 30, row = 0; yy < 540; yy += 12, row++) {
+    const H = this.height;
+    PX.rect(x, 0, gy + 28, W, H - gy - 28, HD.stoneDk);
+    for (let yy = gy + 30, row = 0; yy < H; yy += 12, row++) {
       PX.rect(x, 0, yy, W, 1, HD.stoneLo);
       for (let i = row % 2 ? 0 : 30; i < W; i += 60) PX.rect(x, i, yy, 1, 12, HD.stoneLo);
     }
@@ -457,11 +469,6 @@ class HallLevel extends Level {
     PX.rect(x, 0, py, W, 2, '#b8893a');
     PX.rect(x, 0, py + 7, W, 2, '#3a2810');
     for (let i = 30; i < W; i += 140) { PX.rect(x, i, py - 2, 6, 13, '#8a6a32'); PX.rect(x, i + 1, py - 1, 1, 11, '#c8a050'); }
-    for (const vx of this.D.vents) {
-      PX.rect(x, vx - 15, gy + 31, 30, 16, '#140a06');
-      PX.rect(x, vx - 16, gy + 30, 32, 1, HD.gold);
-      for (let k = vx - 12; k < vx + 12; k += 4) PX.rect(x, k, gy + 32, 2, 14, '#5e4420');
-    }
     PX.rect(x, 0, gy, W, 2, HD.floorHi);
     PX.rect(x, 0, gy + 2, W, 3, HD.floorMid);
     PX.rect(x, 0, gy + 5, W, 7, HD.floor);
@@ -557,12 +564,13 @@ class HallLevel extends Level {
   }
 
   // ── 매 프레임 그리기 ───────────────────────────────────
+  // 세로 시차: 지하로 내려가면 창살 벽 · 책가도가 위로 올라가고 아래는 어둠, 대들보로 오르면 천장 어둠이 넓어진다
   drawBackground(ctx, camX, t) {
-    ctx.drawImage(this.sky, 0, 0);
-    this.drawTiled(ctx, this.far, camX * 0.16);
-    this.drawTiled(ctx, this.mid, camX * 0.42);
-    this.eachParallax(this.midGears, camX * 0.42, 2400, 10, (g, sx) => drawGear(ctx, sx, g.y, g.r, g.teeth, t * g.spd, HALL_MID_GEAR));
-    this.drawPlumes(ctx, this.midPlumes, camX * 0.42, t, 2400, '#5e4c40');
+    this.drawSkyV(ctx, this.sky, 0.05, HALL_SKY[0], HALL_SKY[HALL_SKY.length - 1]);
+    this.drawTiled(ctx, this.far, camX * 0.16, 0.18, '#110906');
+    this.drawTiled(ctx, this.mid, camX * 0.42, 0.32, '#1a0e08');
+    this.eachParallax(this.midGears, camX * 0.42, 2400, 10, (g, sx, oy) => drawGear(ctx, sx, g.y + oy, g.r, g.teeth, t * g.spd, HALL_MID_GEAR), 0.32);
+    this.drawPlumes(ctx, this.midPlumes, camX * 0.42, t, 2400, '#5e4c40', 0.32);
     ctx.drawImage(this.fog, 0, 0, CFG.VIEW_W, CFG.VIEW_H);
   }
 
@@ -620,7 +628,7 @@ class HallLevel extends Level {
   ambient(dt, G) {
     if (Math.random() < dt * 6) {
       G.fx.add({
-        type: 'mote', x: G.cam.x + U.rand(0, CFG.VIEW_W), y: U.rand(60, 420),
+        type: 'mote', x: G.cam.x + U.rand(0, CFG.VIEW_W), y: G.cam.y + U.rand(60, 420),
         vx: U.rand(3, 10), vy: U.rand(-4, 2), life: U.rand(4, 7), drag: 0,
         c: U.pick(['#ffe2a8', '#fff0d0', '#ffd08a']), f: U.rand(2, 5), ph: U.rand(0, TAU),
       });
@@ -631,53 +639,152 @@ class HallLevel extends Level {
 MAPS.push({
   id: 'hall', Level: HallLevel,
   name: '기화궁 내전', sub: '앙부일구 회랑', clear: '내전 제압',
-  tag: '실내 회랑 · 거대 앙부일구 · 청사초롱', accent: '#d08a3a', vignette: '14,6,2',
-  width: 3600,
-  groundY: 456,
+  tag: '여러 층 궁궐 · 거대 앙부일구 · 지하 기계실', accent: '#d08a3a', vignette: '14,6,2',
+  width: 8122,
+  height: 1600,     // 세로로 긴 맵: 대들보 376 · 위층 회랑 656 · 대청마루 936 · 지하 기계실 1216 · 불씨 도랑 1496
+  groundY: 1496,
+  bgRef: 646,
   wallL: 72, wallR: 72,
-  // 위층 회랑. 3100~3400은 한 층 더 높다 (옆 회랑에서 뛰어오른다)
-  walkways: [
-    { x1: 560, x2: 960, y: 286 },
-    { x1: 2560, x2: 2980, y: 286 },
-    { x1: 3100, x2: 3400, y: 232 },
+  reinforce: true,   // 발각되면 징을 울리고 증원이 온다 (CFG.ALARM_*) — 지금 갇힌 구역 · 연호가 선 층에 나타난다
+  // 구역 넷 — 관문 탑의 문이 구역마다 다른 층에 나 있다. 적을 모두 쓰러뜨리면 마지막 관문 너머 어전 문(출구)이 열린다
+  //  ① 두 층 회랑 (대청마루 → 위층 회랑): 천장에서 내려온 병풍 벽이 위층을 가른다 — 반닫이를 밟고 오른쪽 회랑의 문으로
+  //  ② 앙부일구 대청 (위층 회랑 → 지하 기계실): 가운데가 뚫린 대청 — 거대 앙부일구가 지하에서 솟아 있다. 해시계 옆 발판으로 지하에 내려간다
+  //  ③ 기계 탑 (지하 → 대들보): 불씨 도랑을 건너, 층층 발판 · 회랑 · 돌기둥 벽타기 · 승강판으로 꼭대기 대들보의 문까지
+  //  ④ 어좌 계단 (대들보 → 대청마루): 대들보에서 내려다보며 회랑 · 병풍 벽 너머 병사를 골라 덮치고 어좌 기단을 지나 어전 문으로
+  gates: [
+    { x: 1971, y: 656, tower: 84 },
+    { x: 3971, y: 1216, tower: 84 },
+    { x: 5971, y: 376, tower: 84 },
+    { x: 7731, y: 936, tower: 84, exit: true },
   ],
-  // 반닫이 (발판). 1380은 엄폐용 한 칸
+  // 입구 · 출구 문 (js/flow.js StageDoor): 맵 양 끝 궁궐 문의 문짝 자리
+  doors: {
+    entry: { x1: 10, x2: 62, h: 280, y: 936, dir: 1 },
+    exit: { x1: 8060, x2: 8112, h: 280, y: 936, dir: 1 },
+  },
+  walkways: [
+    // ① 위층 회랑 (병풍 벽이 가른다)
+    { x1: 391, x2: 811, y: 656 },
+    { x1: 853, x2: 1887, y: 656 },
+    // ② 양옆 회랑 · 해시계 옆 발판
+    { x1: 2055, x2: 2991, y: 656 },
+    { x1: 3551, x2: 3887, y: 656 },
+    { x1: 3103, x2: 3215, y: 1076 },
+    { x1: 3327, x2: 3439, y: 1076 },
+    // ③ 층층 발판 · 회랑 · 대들보
+    { x1: 4195, x2: 4563, y: 1076 },
+    { x1: 4055, x2: 4223, y: 936 },
+    { x1: 4195, x2: 4563, y: 796 },
+    { x1: 4055, x2: 4591, y: 656 },
+    { x1: 4955, x2: 5351, y: 656 },
+    { x1: 5458, x2: 5887, y: 516 },
+    { x1: 5491, x2: 5887, y: 376 },
+    { x1: 4535, x2: 4759, y: 1216, crumble: true, regrow: 5 },   // 불씨 도랑 위 널다리 — 달려 건너면 무너지기 전에 닿는다
+    // ④ 대들보 · 회랑
+    { x1: 6055, x2: 6307, y: 376 },
+    { x1: 6279, x2: 7003, y: 516 },
+    { x1: 6891, x2: 7255, y: 656 },
+    { x1: 7297, x2: 7647, y: 656 },
+  ],
+  // 층 마루(slab — 대청마루 · 단청 머름 · 장대석) · 병풍 벽(천장에서 bottom까지) · 기단 · 돌기둥
+  solids: [
+    // ① 대청마루 · 병풍 벽
+    { x1: 72, x2: 1887, top: 936, style: 'slab' },
+    { x1: 811, x2: 853, top: -1273, bottom: 763, style: 'screen' },
+    // ② 대청마루 (가운데 뚫림) · 지하 기계실 바닥
+    { x1: 2055, x2: 3075, top: 936, bottom: 1017, style: 'slab' },
+    { x1: 3467, x2: 3887, top: 936, bottom: 1017, style: 'slab' },
+    { x1: 3467, x2: 3579, top: 834, bottom: 936 },
+    { x1: 3579, x2: 3691, top: 745, bottom: 936 },
+    { x1: 2055, x2: 3887, top: 1216, style: 'slab' },
+    // ③ 지하 바닥 (가운데 불씨 도랑) · 기계 돌기둥
+    { x1: 4055, x2: 4535, top: 1216, style: 'slab' },
+    { x1: 4759, x2: 5887, top: 1216, style: 'slab' },
+    { x1: 4871, x2: 4955, top: 656, bottom: 1216 },
+    // ④ 어좌 마루 · 병풍 벽 · 어좌 기단
+    { x1: 6055, x2: 7647, top: 936, style: 'slab' },
+    { x1: 7255, x2: 7297, top: -1273, bottom: 763, style: 'screen' },
+    { x1: 7367, x2: 7591, top: 834, bottom: 936 },
+    { x1: 7423, x2: 7535, top: 732, bottom: 834 },
+    // 어전 문 앞
+    { x1: 7815, x2: 8050, top: 936, style: 'slab' },
+  ],
+  // 지하 기계실 · 대청 아래 방 (나무 벽 · 창살 — 그림만)
+  backs: [
+    { x1: 2055, x2: 3887, y1: 1017, y2: 1216 },
+    { x1: 4055, x2: 5887, y1: 712, y2: 1496 },
+  ],
+  hotFloors: [{ x1: 4535, x2: 4759, kind: 'ember' }],
+  lifts: [{ x1: 5351, x2: 5458, bottom: 1216, top: 516, period: 7 }],
+  // 반닫이 (발판). y = 놓인 마루
   crates: [
-    { x: 466, stack: 1 }, { x: 512, stack: 2 },
-    { x: 1380, stack: 1 },
-    { x: 2466, stack: 1 }, { x: 2512, stack: 2 },
+    { x: 223, y: 936, stack: 1 }, { x: 288, y: 936, stack: 2 }, { x: 352, y: 936, stack: 3 },
+    { x: 951, y: 936, stack: 2 },
+    { x: 6919, y: 936, stack: 2 },
   ],
   torches: [
-    { x: 760, y: 456 }, { x: 880, y: 286 },
-    { x: 1250, y: 456 }, { x: 1520, y: 456 },
-    { x: 1790, y: 456 }, { x: 2250, y: 456 },
-    { x: 2760, y: 456 }, { x: 2700, y: 286 }, { x: 3250, y: 232 },
+    { x: 755, y: 936 }, { x: 1831, y: 656 },
+    { x: 3047, y: 936 }, { x: 3495, y: 834 }, { x: 2991, y: 1216 },
+    { x: 4279, y: 1216 }, { x: 5803, y: 1216 }, { x: 4563, y: 656 },
+    { x: 6251, y: 936 }, { x: 7339, y: 936 }, { x: 7171, y: 656 },
   ],
-  // 앙부일구: 위층 회랑이 없는 대청 한가운데
-  dial: { x: 2020, y: 236, r: 132 },
-  vents: [1120, 2020, 2860, 3460],
+  // 앙부일구: 대청 한가운데 뚫린 자리 — 지하 기계실 바닥(base)에서 솟아 대청 위까지
+  dial: { x: 3271, y: 712, r: 132, base: 1216 },
+  vents: [{ x: 559, y: 936 }, { x: 2851, y: 936 }, { x: 3691, y: 1216 }, { x: 7031, y: 936 }],
   spawns: [
-    { x: 700, y: 456, patrol: [620, 820] },
-    { x: 900, y: 456, patrol: [840, 980], facing: -1 },
-    { x: 660, y: 286, patrol: [590, 800] },
-    { x: 880, y: 286, patrol: [800, 940], facing: -1 },
-    { x: 1260, y: 456, patrol: [1200, 1340] },
-    { x: 1460, y: 456, patrol: [1420, 1560], facing: -1 },
-    { x: 1600, y: 456, patrol: [1540, 1660] },
-    { x: 1860, y: 456, patrol: [1800, 1940] },
-    { x: 1990, y: 456, patrol: [1940, 2060], facing: -1 },
-    { x: 2110, y: 456, patrol: [2060, 2180] },
-    { x: 2260, y: 456, patrol: [2200, 2320], facing: -1 },
-    { x: 2680, y: 456, patrol: [2600, 2800] },
-    { x: 2720, y: 286, patrol: [2590, 2950] },
-    { x: 3020, y: 456, patrol: [2920, 3120], facing: -1 },
-    { x: 3220, y: 232, patrol: [3130, 3380] },
-    { x: 3320, y: 456, patrol: [3220, 3440] },
+    // ① 두 층 회랑
+    { x: 643, y: 936, patrol: [503, 783] },
+    { x: 1747, y: 936, patrol: [1035, 1859], facing: -1 },
+    { x: 601, y: 656, patrol: [447, 797] },
+    { x: 1091, y: 656, patrol: [895, 1873], facing: -1 },
+    // ② 앙부일구 대청
+    { x: 2223, y: 656, patrol: [2083, 2977] },
+    { x: 2851, y: 936, patrol: [2083, 3047] },
+    { x: 3775, y: 936, patrol: [3705, 3866], facing: -1 },
+    { x: 3747, y: 656, patrol: [3607, 3873] },
+    { x: 3271, y: 1216, patrol: [2851, 3691] },
+    // ③ 기계 탑
+    { x: 4181, y: 1216, patrol: [4083, 4521] },
+    { x: 5561, y: 1216, patrol: [5463, 5866] },
+    { x: 4223, y: 656, patrol: [4083, 4577] },
+    { x: 5053, y: 656, patrol: [4976, 5337] },
+    { x: 5803, y: 376, patrol: [5505, 5880], facing: -1 },
+    // ④ 어좌 계단
+    { x: 6891, y: 516, patrol: [6307, 6989] },
+    { x: 7073, y: 656, patrol: [6919, 7241] },
+    { x: 6321, y: 936, patrol: [6195, 7059] },
+    { x: 7255, y: 936, patrol: [7115, 7353] },
+    { x: 7479, y: 732, patrol: [7444, 7514], facing: -1 },
+    // ── 2배 배치: 구역마다 기존 병사 수만큼 더 (비어 있던 층 · 긴 마루 먼저)
+    // ①
+    { x: 1250, y: 936, patrol: [1060, 1450] },
+    { x: 1550, y: 936, patrol: [1400, 1700], facing: -1 },
+    { x: 1350, y: 656, patrol: [1150, 1500] },
+    { x: 1700, y: 656, patrol: [1520, 1870], facing: -1 },
+    // ②
+    { x: 2450, y: 1216, patrol: [2200, 2700] },
+    { x: 3700, y: 1216, patrol: [3500, 3870], facing: -1 },
+    { x: 2350, y: 936, patrol: [2150, 2600], facing: -1 },
+    { x: 3160, y: 1076, patrol: [3120, 3200] },
+    { x: 2800, y: 656, patrol: [2600, 2970], facing: -1 },
+    // ③
+    { x: 4400, y: 1076, patrol: [4220, 4540] },
+    { x: 4400, y: 796, patrol: [4220, 4540], facing: -1 },
+    { x: 5050, y: 1216, patrol: [4800, 5300] },
+    { x: 5700, y: 516, patrol: [5500, 5860], facing: -1 },
+    { x: 5250, y: 656, patrol: [5100, 5340], facing: -1 },
+    // ④
+    { x: 6500, y: 516, patrol: [6330, 6700] },
+    { x: 7500, y: 656, patrol: [7320, 7630], facing: -1 },
+    { x: 6650, y: 936, patrol: [6450, 6890], facing: -1 },
+    { x: 6150, y: 936, patrol: [6070, 6280] },
+    { x: 7040, y: 936, patrol: [6985, 7100] },
   ],
-  checkpoints: [150, 1080, 2420],
+  checkpoints: [{ x: 181, y: 936 }, { x: 2111, y: 656 }, { x: 4111, y: 1216 }, { x: 6111, y: 376 }],
   hints: [
-    { x: 300, text: '위층 회랑의 경비 — 연막을 띄워 시야를 끊고 지나가라' },
-    { x: 1090, text: '발각되면 주변 병사를 부른다 · 증기가 바닥나면 30%까지 못 쓴다' },
-    { x: 1690, text: '앙부일구 앞 횃불 둘 — 병사를 모아 한 번에 터뜨려라' },
+    { x: 391, text: '병풍 벽이 위층 회랑을 가른다 — 오른쪽 반닫이를 밟고 오른쪽 회랑 끝의 문으로 (왼쪽 회랑은 내려다보는 자리)' },
+    { x: 2111, text: '징을 울리는 병사를 두면 증원이 온다 · 문은 지하 기계실에 — 앙부일구 옆 발판으로 내려가라 · 해시계 앞 횃불 둘로 병사를 모아 터뜨려라' },
+    { x: 4111, text: '문은 꼭대기 대들보에 — 불씨 도랑을 건너 돌기둥을 타고 오르거나 승강판 · 층층 발판으로 · 증기가 바닥나면 30%까지 못 쓴다' },
+    { x: 6111, text: '대들보에서 내려다보고 골라 덮쳐라 — 병풍 벽 아래로 지나 어좌 기단을 넘으면 어전 문' },
   ],
 });

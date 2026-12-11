@@ -40,6 +40,7 @@ const GARDEN_LANTERN = { stone: '#6c7882', stoneHi: '#98a5ad', body: '#3c4650' }
 
 class GardenLevel extends Level {
   build() {
+    this.kit = KIT.garden;   // 디딤돌 · 매달린 화단 · 담장 · 수차 승강판 · 잔교 · 끓는 연못 색 (js/stage.js)
     this.ventColor = '#bcd4d4';
     this.moonX = 600;
     this.wl = 400;                  // 중경 수면 높이
@@ -449,18 +450,20 @@ class GardenLevel extends Level {
   }
 
   // ── 월드 정적 레이어 (배우 뒤) ─────────────────────────
+  // 층층이 쌓인 정원: 맨 아래는 연못을 건너는 돌다리, 그 위로 이끼 낀 축대 테라스 · 석굴 · 매달린 화단 · 누각 마루가 겹친다
   buildWorld() {
-    const W = this.width, gy = this.groundY, D = this.D;
-    const [c, x] = U.makeCanvas(W, 540);
+    const W = this.width, H = this.height, gy = this.groundY, D = this.D, K = this.kit;
+    const [c, x] = U.makeCanvas(W, H);
     const r = U.rng(88);
-    for (const t of D.trees) this.tree(x, t.x, gy - 4, t.kind, r, GARDEN_TREES_NEAR, 1.7);   // 다리 뒤 섬의 꽃나무
+    for (const b of D.backs || []) this.drawKitBack(x, b, K);   // 축대 밑 석굴
+    for (const t of D.trees) this.tree(x, t.x, (t.y == null ? gy : t.y) - 4, t.kind, r, GARDEN_TREES_NEAR, t.s || 1.7);
     this.drawRailing(x, W, gy);
-    for (const p of D.walkways) this.drawTerrace(x, p, gy);
+    for (const p of D.walkways) if (!p.crumble) this.drawTerrace(x, p, (sx) => this.surfaceBelow(sx, p.y + 20).y);
     this.drawDeck(x, W, gy);
-    for (const cr of D.crates) for (let s = 0; s < cr.stack; s++) this.drawPlinth(x, cr.x, gy - 46 * (s + 1));
-    for (const lx of D.stoneLanterns) drawStoneLantern(x, lx, gy, GARDEN_LANTERN);
-    this.drawGate(x, 0, gy, 1);
-    this.drawGate(x, W - 72, gy, -1);
+    this.bakeKit(x);
+    for (const cr of D.crates) for (let s = 0; s < cr.stack; s++) this.drawPlinth(x, cr.x, (cr.y == null ? gy : cr.y) - 46 * (s + 1));
+    for (const l of this.lanterns) drawStoneLantern(x, l.x, l.y, GARDEN_LANTERN);
+    this.bakeTallFrame(x, K, [{ left: 0, y: D.doors.entry.y, dir: 1 }, { left: W - 72, y: D.doors.exit.y, dir: -1 }]);
     return c;
   }
 
@@ -490,13 +493,15 @@ class GardenLevel extends Level {
   }
 
   // 공중정원 마루: 돌기둥 위 나무 마루, 붉은 난간과 청록 난간대, 화분, 아래에 청사초롱
-  drawTerrace(x, p, gy) {
-    const y = p.y, len = p.x2 - p.x1;
+  // foot: 돌기둥이 내려가 닿는 높이 (숫자, 또는 기둥 x → 그 아래 층 높이)
+  drawTerrace(x, p, foot) {
+    const y = p.y, len = p.x2 - p.x1, footAt = typeof foot === 'function' ? foot : () => foot;
     const n = Math.max(2, Math.round((len - 32) / 130) + 1);
     const sup = [];
     for (let i = 0; i < n; i++) sup.push(Math.round(p.x1 + 16 + ((len - 32) * i) / (n - 1)));
     for (let i = 0; i < sup.length - 1; i++) drawChungsa(x, Math.round((sup[i] + sup[i + 1]) / 2), y + 15, 10, this.hangLanterns);
     for (const sx of sup) {
+      const gy = footAt(sx);
       PX.rect(x, sx - 6, y + 14, 12, gy - y - 14, GD.stone);
       PX.rect(x, sx - 6, y + 14, 3, gy - y - 14, GD.stoneHi);
       PX.rect(x, sx + 4, y + 14, 2, gy - y - 14, GD.stoneLo);
@@ -560,8 +565,9 @@ class GardenLevel extends Level {
   drawDeck(x, W, gy) {
     const wy = this.wy;
     PX.rect(x, 0, gy + 30, W, wy - gy - 30, '#0a141a');
-    for (let y = wy; y < 540; y++) {
-      const u = (y - wy) / (540 - wy);
+    const H = this.height;
+    for (let y = wy; y < H; y++) {
+      const u = (y - wy) / (H - wy);
       x.fillStyle = u < 0.4 ? '#123440' : u < 0.75 ? '#0e2a34' : '#0a2029';
       x.fillRect(0, y, W, 1);
     }
@@ -584,7 +590,7 @@ class GardenLevel extends Level {
       PX.rect(x, i - 15, gy + 30, 2, wy - gy - 28, GD.stoneMid);
       PX.rect(x, i + 13, gy + 30, 2, wy - gy - 28, GD.stoneLo);
       for (let yy = gy + 40; yy < wy; yy += 9) PX.rect(x, i - 15, yy, 30, 1, GD.stoneLo);
-      for (let yy = wy + 1; yy < 540; yy += 2) PX.rect(x, i - 14 + Math.round(Math.sin(yy * 1.3) * 1.5), yy, 28, 1, '#1a3842');
+      for (let yy = wy + 1; yy < H; yy += 2) PX.rect(x, i - 14 + Math.round(Math.sin(yy * 1.3) * 1.5), yy, 28, 1, '#1a3842');
       PX.rect(x, i - 17, wy - 3, 34, 3, GD.stoneMid);
     }
     // 연잎 · 연꽃
@@ -660,21 +666,22 @@ class GardenLevel extends Level {
   }
 
   // ── 매 프레임 그리기 ───────────────────────────────────
+  // 세로 시차: 연못 바닥으로 내려가면 건너편 누각 · 수면이 위로 올라가고, 높은 누각에 오르면 하늘이 넓어진다
   drawBackground(ctx, camX, t) {
-    ctx.drawImage(this.sky, 0, 0);
-    this.drawTiled(ctx, this.clouds, camX * 0.04 + t * 3);
-    this.drawTiled(ctx, this.far, camX * 0.16);
-    this.drawPlumes(ctx, this.farPlumes, camX * 0.16, t, 2400, '#2e4652');
-    this.drawTiled(ctx, this.mid, camX * 0.42);
-    this.eachParallax(this.midWheels, camX * 0.42, 2400, 60, (w, sx) => this.drawMidWheel(ctx, w, sx, t));
-    this.drawWater(ctx, camX, t);
-    this.drawPlumes(ctx, this.midPlumes, camX * 0.42, t, 2400, '#5a7a84');
+    this.drawSkyV(ctx, this.sky, 0.05, GARDEN_SKY[0], GARDEN_SKY[GARDEN_SKY.length - 1]);
+    this.drawTiled(ctx, this.clouds, camX * 0.04 + t * 3, 0.09);
+    this.drawTiled(ctx, this.far, camX * 0.16, 0.18, '#0b1720');
+    this.drawPlumes(ctx, this.farPlumes, camX * 0.16, t, 2400, '#2e4652', 0.18);
+    this.drawTiled(ctx, this.mid, camX * 0.42, 0.32, GM.waterDk);
+    this.eachParallax(this.midWheels, camX * 0.42, 2400, 60, (w, sx, oy) => this.drawMidWheel(ctx, w, sx, t, oy), 0.32);
+    this.drawWater(ctx, camX, t, -this.vshift(0.32));
+    this.drawPlumes(ctx, this.midPlumes, camX * 0.42, t, 2400, '#5a7a84', 0.32);
     ctx.drawImage(this.fog, 0, 0, CFG.VIEW_W, CFG.VIEW_H);
   }
 
   // 중경 수차: 수면 위만 그리고, 물에 비친 바퀴는 옅게
-  drawMidWheel(ctx, w, sx, t) {
-    const wl = this.wl, R = w.r, ang = t * w.spd;
+  drawMidWheel(ctx, w0, sx, t, oy = 0) {
+    const wl = this.wl + oy, w = oy ? { ...w0, y: w0.y + oy, spout: [w0.spout[0], w0.spout[1] + oy] } : w0, R = w.r, ang = t * w.spd;
     ctx.save();
     ctx.beginPath(); ctx.rect(sx - R - 10, w.y - R - 10, R * 2 + 20, wl - (w.y - R - 10)); ctx.clip();
     drawWaterWheel(ctx, sx, w.y, R, ang, MID_WHEEL);
@@ -697,8 +704,8 @@ class GardenLevel extends Level {
   }
 
   // 수면에 비친 달 (하늘은 움직이지 않으므로 화면 고정 x) + 반짝이는 물결
-  drawWater(ctx, camX, t) {
-    const wl = this.wl, mx = this.moonX;
+  drawWater(ctx, camX, t, oy = 0) {
+    const wl = this.wl + oy, mx = this.moonX;
     for (let i = 0; i < 18; i++) {
       const half = Math.max(1, 13 - i * 0.55 + Math.sin(t * 2.7 + i * 1.9) * 2.5);
       ctx.globalAlpha = 0.55 - i * 0.022;
@@ -717,9 +724,10 @@ class GardenLevel extends Level {
 
   // 다리 뒤 연못의 큰 수차: 물탱크 → 홈통 → 물줄기, 월드 레이어(난간·다리)가 앞을 가린다
   drawPropsBack(ctx, camX, t) {
-    const gy = this.groundY, R = 62, cy = gy - 24, wl = gy - 7;
+    const R = 62;
     for (const w of this.D.wheels) {
       if (w.x < camX - 240 || w.x > camX + CFG.VIEW_W + 120) continue;
+      const gy = w.y == null ? this.groundY : w.y, cy = gy - 24, wl = gy - 7;
       const wx = w.x, tx = wx - 132;
       PX.rect(ctx, tx + 4, gy - 150, 3, 150, GD.woodDk);
       PX.rect(ctx, tx + 27, gy - 150, 3, 150, GD.woodDk);
@@ -770,7 +778,7 @@ class GardenLevel extends Level {
   ambient(dt, G) {
     if (Math.random() < dt * 4) {
       G.fx.add({
-        type: 'petal', x: G.cam.x + U.rand(-40, CFG.VIEW_W + 140), y: U.rand(-10, 240),
+        type: 'petal', x: G.cam.x + U.rand(-40, CFG.VIEW_W + 140), y: G.cam.y + U.rand(-10, 240),
         vx: U.rand(-26, -8), vy: U.rand(16, 30), life: U.rand(6, 9), drag: 0,
         c: U.pick(['#f2a2ba', '#ffd8e2', '#e27896']), f: U.rand(2, 3.5), ph: U.rand(0, TAU), amp: U.rand(3, 7),
       });
@@ -781,54 +789,148 @@ class GardenLevel extends Level {
 MAPS.push({
   id: 'garden', Level: GardenLevel,
   name: '경회루 공중정원', sub: '수차 연못', clear: '공중정원 제압',
-  tag: '수상 구조물 · 회전 수차 · 높은 정원', accent: '#3f9a8a', vignette: '2,10,16',
-  width: 3800,
-  groundY: 456,
+  tag: '층층 축대 정원 · 석굴 · 수차 승강판 · 끓는 연못', accent: '#3f9a8a', vignette: '2,10,16',
+  width: 7622,
+  height: 1600,     // 세로로 긴 맵: 누각 376 · 높은 정원 656 · 축대 위 정원 936 · 석굴 1216 · 연못 돌다리 1496
+  groundY: 1496,
+  bgRef: 646,
   wallL: 72, wallR: 72,
-  // 공중정원 마루. 1240~1680은 한 층 더 높은 정원 (아래 마루에서 뛰어오른다)
+  reinforce: true,   // 발각되면 징을 울리고 증원이 온다 (CFG.ALARM_*) — 지금 갇힌 구역 · 연호가 선 층에 나타난다
+  // 구역 넷 — 관문 탑의 문이 구역마다 다른 층에 나 있다. 적을 모두 쓰러뜨리면 마지막 관문 너머 꼭대기 누각 문(출구)이 열린다
+  //  ① 축대 계단 (정원 → 석굴): 계단 축대를 밟아 내려가거나 누각 마루로 건넌다 — 두 길이 석굴 입구에서 만난다
+  //  ② 수차 석굴 (석굴 → 높은 정원): 어두운 석굴 위로 축대 정원이 덮여 있다. 수차 승강판을 타거나 층층이 놓인 마루를 밟고 오른다
+  //  ③ 끓는 연못 (높은 정원 → 연못 바닥): 매달린 화단 · 잔교 · 돌기둥을 밟고 내려가 연못 오른쪽 마른 돌다리의 문으로
+  //  ④ 정원 담장 (연못 바닥 → 꼭대기 누각): 승강판에 올라 담장을 타고 넘거나, 담장 밑을 지나 층층 마루를 밟고 오른다
+  gates: [
+    { x: 1971, y: 1216, tower: 84 },
+    { x: 3971, y: 656, tower: 84 },
+    { x: 5371, y: 1496, tower: 84 },
+    { x: 7231, y: 376, tower: 84, exit: true },
+  ],
+  // 입구 · 출구 문 (js/flow.js StageDoor): 맵 양 끝 궁궐 문의 문짝 자리 — 입구는 축대 위 정원, 출구는 꼭대기 누각
+  doors: {
+    entry: { x1: 8, x2: 64, h: 224, y: 936, dir: 1 },
+    exit: { x1: 7558, x2: 7614, h: 224, y: 376, dir: 1 },
+  },
   walkways: [
-    { x1: 900, x2: 1280, y: 300 },
-    { x1: 1400, x2: 1680, y: 232 },
-    { x1: 2330, x2: 2760, y: 300 },
-    { x1: 3060, x2: 3460, y: 270 },
+    // ①
+    { x1: 251, x2: 859, y: 707 },
+    { x1: 943, x2: 1691, y: 936 },
+    // ②
+    { x1: 2607, x2: 2943, y: 796 },
+    { x1: 3167, x2: 3335, y: 1076 },
+    { x1: 3363, x2: 3831, y: 936 },
+    { x1: 3167, x2: 3335, y: 796 },
+    { x1: 3078, x2: 3887, y: 656 },
+    // ③
+    { x1: 4055, x2: 4363, y: 656 },
+    { x1: 4615, x2: 4755, y: 865, crumble: true, regrow: 5 },
+    // ④
+    { x1: 6555, x2: 6723, y: 1356 },
+    { x1: 6723, x2: 7091, y: 1216 },
+    { x1: 6555, x2: 6723, y: 1076 },
+    { x1: 6723, x2: 7091, y: 936 },
+    { x1: 6555, x2: 6723, y: 796 },
+    { x1: 6499, x2: 7147, y: 656 },
+    { x1: 6611, x2: 6779, y: 516 },
+    { x1: 6751, x2: 7147, y: 376 },
   ],
-  // 받침돌 (발판). 1930은 엄폐용 한 칸
-  crates: [
-    { x: 808, stack: 1 }, { x: 854, stack: 2 },
-    { x: 1930, stack: 1 },
-    { x: 2238, stack: 1 }, { x: 2284, stack: 2 },
-    { x: 2964, stack: 1 }, { x: 3010, stack: 2 },
+  // 축대(이끼 낀 마름돌 덩어리 — 아래 돌다리까지) · 매달린 화단(bottom: 아래로 지나갈 수 있다) · 돌기둥 · 정원 담장
+  solids: [
+    // ① 축대 계단
+    { x1: 72, x2: 943, top: 936 },
+    { x1: 943, x2: 1069, top: 1051 },
+    { x1: 1069, x2: 1195, top: 1165 },
+    { x1: 1195, x2: 1887, top: 1216 },
+    // ② 석굴 바닥 · 석굴을 덮은 축대 정원 · 디딤돌
+    { x1: 2055, x2: 3887, top: 1216 },
+    { x1: 2055, x2: 2803, top: 936, bottom: 1038 },
+    { x1: 2831, x2: 2915, top: 1101, bottom: 1216 },
+    // ③ 매달린 화단 · 연못 돌기둥 · 디딤돌
+    { x1: 4391, x2: 4615, top: 796, bottom: 865, style: 'planter' },
+    { x1: 4755, x2: 4979, top: 936, bottom: 1005, style: 'planter' },
+    { x1: 5035, x2: 5119, top: 1076 },
+    { x1: 4223, x2: 4307, top: 1381 },
+    { x1: 4531, x2: 4615, top: 1381 },
+    { x1: 4811, x2: 4895, top: 1381 },
+    // ④ 높은 정원 마루 · 정원 담장 (밑으로 지나간다)
+    { x1: 5618, x2: 6415, top: 936, bottom: 1017, style: 'planter' },
+    { x1: 6415, x2: 6499, top: 656, bottom: 1331 },
+    // 꼭대기 누각 문 앞
+    { x1: 7315, x2: 7550, top: 376 },
   ],
+  backs: [{ x1: 2055, x2: 2971, y1: 1038, y2: 1216 }],   // 석굴 안
+  hotFloors: [{ x1: 4055, x2: 5035, kind: 'boil' }],
+  lifts: [
+    { x1: 2971, x2: 3078, bottom: 1216, top: 656, period: 6.5 },
+    { x1: 5511, x2: 5618, bottom: 1496, top: 936, period: 6 },
+  ],
+  crates: [],
   torches: [
-    { x: 640, y: 456 }, { x: 1100, y: 456 }, { x: 1230, y: 300 }, { x: 1600, y: 232 },
-    { x: 2100, y: 456 }, { x: 2440, y: 456 }, { x: 2700, y: 300 }, { x: 3330, y: 270 }, { x: 3600, y: 456 },
+    { x: 887, y: 936 }, { x: 1831, y: 1216 },
+    { x: 2747, y: 1216 }, { x: 3237, y: 1076 }, { x: 3831, y: 656 },
+    { x: 4307, y: 656 }, { x: 4951, y: 936 }, { x: 5189, y: 1496 },
+    { x: 6359, y: 936 }, { x: 5707, y: 1496 }, { x: 7077, y: 656 },
   ],
-  wheels: [{ x: 560 }, { x: 1990 }, { x: 3640 }],
-  trees: [{ x: 300, kind: 'blossom' }, { x: 1760, kind: 'maple' }, { x: 2860, kind: 'blossom' }, { x: 3470, kind: 'pine' }],
-  stoneLanterns: [210, 1740, 2900],
-  vents: [740, 2180, 3520],
+  wheels: [{ x: 4699, y: 1496 }, { x: 6233, y: 1496 }],
+  trees: [
+    { x: 181, y: 936, kind: 'blossom' }, { x: 2523, y: 936, kind: 'maple', s: 1.3 },
+    { x: 5287, y: 1496, kind: 'pine', s: 1.2 }, { x: 5735, y: 936, kind: 'blossom', s: 1.3 }, { x: 7455, y: 376, kind: 'pine', s: 1.3 },
+  ],
+  stoneLanterns: [{ x: 125, y: 936 }, { x: 1635, y: 1216 }, { x: 7371, y: 376 }],
+  vents: [{ x: 1719, y: 1216 }, { x: 3251, y: 1216 }, { x: 6611, y: 1496 }],
   spawns: [
-    { x: 520, y: 456, patrol: [440, 640] },
-    { x: 700, y: 456, patrol: [620, 760], facing: -1 },
-    { x: 1020, y: 456, patrol: [960, 1150] },
-    { x: 1520, y: 456, patrol: [1420, 1640] },
-    { x: 1010, y: 300, patrol: [930, 1140] },
-    { x: 1190, y: 300, patrol: [1130, 1260], facing: -1 },
-    { x: 1540, y: 232, patrol: [1430, 1660] },
-    { x: 1850, y: 456, patrol: [1790, 1930] },
-    { x: 2020, y: 456, patrol: [1960, 2100], facing: -1 },
-    { x: 2120, y: 456, patrol: [2050, 2160] },
-    { x: 2440, y: 456, patrol: [2360, 2560] },
-    { x: 2680, y: 456, patrol: [2600, 2780], facing: -1 },
-    { x: 2520, y: 300, patrol: [2360, 2740] },
-    { x: 3180, y: 270, patrol: [3090, 3300] },
-    { x: 3400, y: 270, patrol: [3320, 3440], facing: -1 },
-    { x: 3580, y: 456, patrol: [3480, 3690], facing: -1 },
+    // ① 축대 계단
+    { x: 391, y: 936, patrol: [139, 915] },
+    { x: 733, y: 707, patrol: [279, 845] },
+    { x: 1223, y: 936, patrol: [1055, 1677], facing: -1 },
+    { x: 1775, y: 1216, patrol: [1251, 1866], facing: -1 },
+    // ② 수차 석굴
+    { x: 2551, y: 1216, patrol: [2083, 2789] },
+    { x: 3363, y: 1216, patrol: [3139, 3859] },
+    { x: 2551, y: 936, patrol: [2083, 2789] },
+    { x: 3391, y: 656, patrol: [3139, 3859], facing: -1 },
+    { x: 3447, y: 936, patrol: [3377, 3817] },
+    // ③ 끓는 연못
+    { x: 4195, y: 656, patrol: [4083, 4349] },
+    { x: 4503, y: 796, patrol: [4419, 4587] },
+    { x: 4867, y: 936, patrol: [4783, 4951] },
+    { x: 5231, y: 1496, patrol: [5168, 5266], facing: -1 },
+    // ④ 정원 담장
+    { x: 5791, y: 1496, patrol: [5651, 6387] },
+    { x: 5819, y: 936, patrol: [5651, 6387], facing: -1 },
+    { x: 6751, y: 1496, patrol: [6555, 7119] },
+    { x: 6667, y: 656, patrol: [6527, 6835] },
+    { x: 7063, y: 376, patrol: [6772, 7140], facing: -1 },
+    // ── 2배 배치: 구역마다 기존 병사 수만큼 더 (③ 끓는 연못은 디딤 돌기둥 위 보초 둘만 — 남는 둘은 ④ 누각 층층 마루로)
+    // ①
+    { x: 1420, y: 1216, patrol: [1240, 1640], facing: -1 },
+    { x: 1550, y: 936, patrol: [1380, 1680], facing: -1 },
+    { x: 420, y: 707, patrol: [270, 600] },
+    { x: 800, y: 936, patrol: [640, 930], facing: -1 },
+    // ②
+    { x: 2780, y: 796, patrol: [2630, 2920] },
+    { x: 3250, y: 1076, patrol: [3185, 3315] },
+    { x: 3750, y: 656, patrol: [3560, 3870], facing: -1 },
+    { x: 3020, y: 1216, patrol: [2935, 3120] },
+    { x: 2250, y: 936, patrol: [2100, 2450], facing: -1 },
+    // ③
+    { x: 4573, y: 1381, patrol: [4558, 4588] },
+    { x: 5077, y: 1076, patrol: [5060, 5094], facing: -1 },
+    // ④
+    { x: 6250, y: 1496, patrol: [6000, 6450] },
+    { x: 6250, y: 936, patrol: [6050, 6400], facing: -1 },
+    { x: 6900, y: 1216, patrol: [6745, 7070] },
+    { x: 6900, y: 936, patrol: [6745, 7070], facing: -1 },
+    { x: 6640, y: 1356, patrol: [6575, 6705] },
+    { x: 6640, y: 1076, patrol: [6575, 6705], facing: -1 },
+    { x: 6700, y: 516, patrol: [6630, 6760] },
   ],
-  checkpoints: [150, 820, 2240],
+  checkpoints: [{ x: 181, y: 936 }, { x: 2111, y: 1216 }, { x: 4111, y: 656 }, { x: 5483, y: 1496 }],
   hints: [
-    { x: 300, text: '창끝이 번쩍이면 Shift — 대시하는 동안은 무적' },
-    { x: 830, text: '높은 정원은 위층 마루에서 뛰어오른다 · S+Space로 발판 아래로' },
-    { x: 1760, text: '불길은 연호도 태운다 — 횃불을 터뜨린 뒤엔 물러서라' },
+    { x: 391, text: '창끝이 번쩍이면 Shift — 대시하는 동안은 무적 · 축대 계단을 내려가 석굴 입구의 문으로 (누각 마루로 건너도 된다)' },
+    { x: 2111, text: '어두운 석굴 — 수차 승강판을 타거나 층층이 놓인 마루를 밟고 높은 정원의 문으로 · S+Space로 마루 아래로 내려선다' },
+    { x: 4111, text: '끓는 연못 바닥으로 — 매달린 화단 · 잔교 · 돌기둥을 밟고 내려가라 · 문은 연못 오른쪽 마른 돌다리에 있다' },
+    { x: 5497, text: '꼭대기 누각의 문 — 승강판으로 올라 담장을 타고 넘거나, 담장 밑을 지나 층층 마루를 밟고 올라라' },
   ],
 });
