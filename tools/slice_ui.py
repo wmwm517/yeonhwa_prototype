@@ -4,6 +4,7 @@
 출력:  asset/ui_slices/*.png  +  asset/ui_slices/layout.js (좌표 정보)
 
 - ui_base.png        : HP/STEAM 채움을 지운 프레임, 두 모드 박스 모두 비활성 상태
+- ui_base_bars.png   : ui_base에서 모드 박스 줄을 지운 것 (게임은 이것을 쓴다 — 좌클릭 낫 · 우클릭 연막)
 - hp_fill.png        : 트랙 전체 길이로 늘린 HP 채움 (트랙 모양으로 마스킹)
 - hp_fill_lag.png    : 피해 잔상용 밝은 HP 채움
 - steam_fill.png     : STEAM 채움
@@ -119,6 +120,35 @@ def remap_box(img, box, lo, hi, l_lo, l_hi):
     return crop
 
 
+def bars_only(base, cut_x, cut_y):
+    """모드 박스 줄(연막 · Q · 낫)을 지운 베이스 — 좌클릭 낫 · 우클릭 연막이라 모드 전환 창이 없다.
+    cut_x 오른쪽 · cut_y 아래를 지우고, 꽃 장식 둘레의 검은 테두리는 구리색 그림에서 7px 안쪽만 남긴다
+    (모드 박스 테두리와 이어져 있던 곳이 곧은 모서리로 잘려 보이지 않게)."""
+    out = base.copy()
+    px = out.load()
+    W, H = out.size
+    for y in range(cut_y, H):
+        for x in range(cut_x, W):
+            px[x, y] = (0, 0, 0, 0)
+    x0, x1, y1 = cut_x - 70, cut_x, min(H, cut_y + 110)
+    copper = [(x, y) for y in range(cut_y - 8, y1 + 8) for x in range(x0 - 8, x1)
+              if 0 <= y < H and px[x, y][3] > 40 and lum(px[x, y]) > 90]
+    for y in range(cut_y, y1):
+        for x in range(x0, x1):
+            c = px[x, y]
+            if c[3] == 0 or lum(c) > 90:
+                continue
+            if not any(abs(cx - x) <= 7 and abs(cy - y) <= 7 for (cx, cy) in copper):
+                px[x, y] = (0, 0, 0, 0)
+    # 잘린 자리 바로 왼쪽은 14px에 걸쳐 옅어진다
+    for y in range(cut_y, y1):
+        for x in range(cut_x - 14, cut_x):
+            c = px[x, y]
+            if c[3]:
+                px[x, y] = c[:3] + (int(c[3] * (cut_x - x) / 14),)
+    return out
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     img = Image.open(SRC).convert("RGBA")
@@ -178,6 +208,8 @@ def main():
         return [p[0] - cx0, p[1] - cy0]
 
     base.save(os.path.join(OUT, "ui_base.png"))
+    sx, sy = rel(SMOKE_BOX)
+    bars_only(base, sx - 29, sy - 25).save(os.path.join(OUT, "ui_base_bars.png"))
     hp_fill.save(os.path.join(OUT, "hp_fill.png"))
     hp_lag.save(os.path.join(OUT, "hp_fill_lag.png"))
     st_fill.save(os.path.join(OUT, "steam_fill.png"))

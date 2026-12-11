@@ -9,6 +9,7 @@ const BRIDGE_SKY = ['#110c1d', '#161026', '#1d1430', '#24183a', '#2c1d43', '#362
 
 class BridgeLevel extends Level {
   build() {
+    this.kit = KIT.bridge;   // 기단 · 승강판 · 잔교 · 수로 색 (js/stage.js)
     this.sky = this.buildSky();
     this.clouds = this.buildClouds();
     this.far = this.buildFar();
@@ -229,77 +230,25 @@ class BridgeLevel extends Level {
   }
 
   // ── 월드 정적 레이어 (배우 뒤) ─────────────────────────
+  // 여러 층 다리: 맨 아래 끓는 수로 · 다리 밑 정비 통로(쇠 트러스) · 본 다리 마루 · 위층 통로 · 꼭대기 망루 통로.
+  // 층 마루 · 관문 탑 · 기단은 stage.js 키트가, 통로 · 상자 · 석등은 여기서 그린다
   buildWorld() {
-    const W = this.width, gy = this.groundY, D = this.D;
-    const [c, x] = U.makeCanvas(W, 540);
-    // 뒤쪽 돌난간
-    const top = gy - 34;
-    for (let i = 0; i < W; i += 10) {
-      PX.rect(x, i + 3, top + 5, 3, gy - 9 - top - 5, COL.stoneDk);
-      PX.rect(x, i + 3, top + 5, 1, gy - 9 - top - 5, '#6a5674');
-    }
-    PX.rect(x, 0, top, W, 3, COL.stoneHi);
-    PX.rect(x, 0, top + 3, W, 2, COL.stone);
-    PX.rect(x, 0, gy - 9, W, 3, COL.stone);
-    PX.rect(x, 0, gy - 6, W, 1, COL.stoneLo);
-    for (let i = 40; i < W; i += 80) {
-      PX.rect(x, i - 3, top - 6, 8, 40, COL.stone);
-      PX.rect(x, i - 3, top - 6, 2, 40, COL.stoneHi);
-      PX.rect(x, i - 5, top - 9, 12, 4, '#8a7590');
-      PX.rect(x, i - 1, top - 13, 4, 4, '#8a7590');
-    }
-    // 위층 통로
-    for (const p of D.walkways) this.drawWalkway(x, p, gy);
-    // 바닥 다리
-    this.drawDeck(x, W, gy);
-    // 상자
-    for (const cr of D.crates) for (let s = 0; s < cr.stack; s++) this.drawCrate(x, cr.x, gy - 46 * (s + 1));
-    // 석등
-    for (const lx of D.stoneLanterns) drawStoneLantern(x, lx, gy, { stone: COL.stone, stoneHi: COL.stoneHi, body: '#4e4058' });
-    // 양 끝 궁궐 문
-    this.drawGate(x, 0, gy, 1);
-    this.drawGate(x, W - 72, gy, -1);
+    const W = this.width, H = this.height, gy = this.groundY, D = this.D, K = this.kit;
+    const [c, x] = U.makeCanvas(W, H);
+    for (const b of D.backs || []) this.drawKitBack(x, b, K);   // 다리 밑 정비 통로
+    for (const b of D.piers || []) this.drawKitBlock(x, { ...b, bottom: b.bottom == null ? gy : b.bottom }, K);   // 다리 교각 (그림만)
+    this.drawKitBlock(x, { x1: 0, x2: W, top: gy, bottom: H }, K);   // 맨 아래 수로 바닥
+    for (const p of D.walkways) if (!p.crumble) this.drawWalkway(x, p, (sx) => this.surfaceBelow(sx, p.y + 20).y);
+    this.bakeKit(x);
+    for (const cr of D.crates) for (let s = 0; s < cr.stack; s++) this.drawCrate(x, cr.x, (cr.y == null ? gy : cr.y) - 46 * (s + 1));
+    for (const l of this.lanterns) drawStoneLantern(x, l.x, l.y, { stone: COL.stone, stoneHi: COL.stoneHi, body: '#4e4058' });
+    this.bakeTallFrame(x, K, [{ left: 0, y: D.doors.entry.y, dir: 1 }, { left: W - 72, y: D.doors.exit.y, dir: -1 }]);
     return c;
   }
 
-  drawDeck(x, W, gy) {
-    PX.rect(x, 0, gy + 49, W, 540 - gy - 49, '#170f1b');
-    for (let i = 0; i < W; i += 160) {
-      PX.line(x, i, gy + 50, i + 80, 540, '#24182a', 3);
-      PX.line(x, i + 160, gy + 50, i + 80, 540, '#24182a', 3);
-    }
-    const py = gy + 60;
-    PX.rect(x, 0, py, W, 14, COL.pipe);
-    PX.rect(x, 0, py, W, 2, COL.pipeHi);
-    PX.rect(x, 0, py + 12, W, 2, COL.pipeLo);
-    for (let i = 40; i < W; i += 130) {
-      PX.rect(x, i, py - 3, 6, 20, '#5e3e54');
-      PX.rect(x, i + 1, py - 2, 1, 18, '#7a5a70');
-    }
-    PX.rect(x, 0, gy, W, 2, COL.woodHi);
-    PX.rect(x, 0, gy + 2, W, 3, COL.woodMid);
-    PX.rect(x, 0, gy + 5, W, 8, COL.wood);
-    for (let i = 0; i < W; i += 32) PX.rect(x, i, gy + 5, 1, 8, COL.woodDk);
-    PX.rect(x, 0, gy + 13, W, 2, COL.gold);
-    for (let i = 0; i < W; i += 6) PX.rect(x, i, gy + 13, 2, 1, '#6a4a30');
-    PX.rect(x, 0, gy + 15, W, 30, '#3a1a22');
-    for (let i = 0; i < W; i += 72) {
-      PX.rect(x, i + 3, gy + 18, 66, 24, '#5a2630');
-      PX.rect(x, i + 6, gy + 21, 60, 18, '#43202a');
-      const cx = i + 36, cy = gy + 30;
-      PX.poly(x, [[cx, cy - 7], [cx + 12, cy], [cx, cy + 7], [cx - 12, cy]], '#7a3a3e');
-      PX.poly(x, [[cx, cy - 4], [cx + 7, cy], [cx, cy + 4], [cx - 7, cy]], '#43202a');
-      PX.rect(x, cx - 1, cy - 1, 2, 2, COL.goldHi);
-      PX.rect(x, i + 10, cy - 1, 12, 1, '#7a3a3e');
-      PX.rect(x, i + 50, cy - 1, 12, 1, '#7a3a3e');
-      PX.rect(x, i, gy + 15, 3, 30, '#2a1218');
-    }
-    PX.rect(x, 0, gy + 45, W, 2, '#7a5a3a');
-    PX.rect(x, 0, gy + 47, W, 2, '#24101a');
-  }
-
-  drawWalkway(x, p, gy) {
-    const y = p.y, len = p.x2 - p.x1;
+  // foot: 받침 기둥이 내려가 닿는 높이 (숫자, 또는 기둥 x → 그 아래 층 높이)
+  drawWalkway(x, p, foot) {
+    const y = p.y, len = p.x2 - p.x1, footAt = typeof foot === 'function' ? foot : () => foot;
     const n = Math.max(2, Math.round((len - 40) / 160) + 1);
     const sup = [];
     for (let i = 0; i < n; i++) sup.push(Math.round(p.x1 + 20 + ((len - 40) * i) / (n - 1)));
@@ -308,6 +257,7 @@ class BridgeLevel extends Level {
       PX.line(x, sup[i + 1] - 6, y + 16, sup[i] + 6, y + 70, '#2e1c26', 2);
     }
     sup.forEach((sx, i) => {
+      const gy = footAt(sx);
       PX.rect(x, sx - 6, y + 12, 12, gy - y - 12, '#3e2430');
       PX.rect(x, sx - 6, y + 12, 2, gy - y - 12, '#5a3440');
       PX.rect(x, sx + 4, y + 12, 2, gy - y - 12, '#2a1620');
@@ -389,14 +339,15 @@ class BridgeLevel extends Level {
   }
 
   // ── 매 프레임 그리기 ───────────────────────────────────
+  // 세로 시차: 다리 밑으로 내려가면 먼 산 · 성곽이 위로 올라가고 아래는 어둠이 찬다 (높이 오르면 하늘이 넓어진다)
   drawBackground(ctx, camX, t) {
-    ctx.drawImage(this.sky, 0, 0);
-    this.drawTiled(ctx, this.clouds, camX * 0.04 + t * 4);
-    this.drawTiled(ctx, this.far, camX * 0.16);
-    this.drawPlumes(ctx, this.farPlumes, camX * 0.16, t, 2400, '#4e3a60');
-    this.drawTiled(ctx, this.mid, camX * 0.42);
-    this.eachParallax(this.midGears, camX * 0.42, 2400, 10, (g, sx) => drawGear(ctx, sx, g.y, g.r, g.teeth, t * g.spd, MID_GEAR));
-    this.drawPlumes(ctx, this.midPlumes, camX * 0.42, t, 2400, '#5e4870');
+    this.drawSkyV(ctx, this.sky, 0.05, BRIDGE_SKY[0], BRIDGE_SKY[BRIDGE_SKY.length - 1]);
+    this.drawTiled(ctx, this.clouds, camX * 0.04 + t * 4, 0.09);
+    this.drawTiled(ctx, this.far, camX * 0.16, 0.18, '#1e1529');
+    this.drawPlumes(ctx, this.farPlumes, camX * 0.16, t, 2400, '#4e3a60', 0.18);
+    this.drawTiled(ctx, this.mid, camX * 0.42, 0.32, '#211830');
+    this.eachParallax(this.midGears, camX * 0.42, 2400, 10, (g, sx, oy) => drawGear(ctx, sx, g.y + oy, g.r, g.teeth, t * g.spd, MID_GEAR), 0.32);
+    this.drawPlumes(ctx, this.midPlumes, camX * 0.42, t, 2400, '#5e4870', 0.32);
     ctx.drawImage(this.fog, 0, 0, CFG.VIEW_W, CFG.VIEW_H);
   }
 
@@ -411,52 +362,164 @@ class BridgeLevel extends Level {
 MAPS.push({
   id: 'bridge', Level: BridgeLevel,
   name: '기화궁 외곽', sub: '증기 다리', clear: '외곽 제압',
-  tag: '증기 배관 · 톱니바퀴 · 위층 통로', accent: '#b4566e', vignette: '10,4,18',
-  width: 3600,
-  groundY: 456,
+  tag: '여러 층 증기 다리 · 톱니바퀴 · 끓는 수로', accent: '#b4566e', vignette: '10,4,18',
+  width: 7982,
+  height: 1600,     // 세로로 긴 맵: 층 높이 — 꼭대기 망루 376 · 위층 통로 656 · 본 다리 936 · 정비 통로 1216 · 끓는 수로 1496
+  groundY: 1496,
+  bgRef: 646,       // 본 다리에 섰을 때 배경이 그린 그대로 보인다
   wallL: 72, wallR: 72,
-  walkways: [
-    { x1: 1150, x2: 1660, y: 286 },
-    { x1: 2170, x2: 2640, y: 286 },
-    { x1: 2900, x2: 3330, y: 286 },
+  // 구역 넷 — 관문 탑(gates)이 가른다. 탑에는 문이 하나뿐이고 구역마다 다른 층에 나 있다:
+  //  ① 다리 입구 (본 다리 → 위층): 계단 기단을 올라 위층 통로 끝의 문으로. 신병 둘
+  //  ② 끊긴 다리 (위층 → 정비 통로): 가운데가 끊긴 본 다리 · 매달린 발판 · 그 밑 정비 통로. 아래는 끓는 수로
+  //  ③ 승강판 탑 (정비 통로 → 꼭대기): 승강판을 타거나 돌기둥을 벽타기로 올라 층층이 놓인 통로를 밟고 꼭대기 문으로.
+  //     무너지는 잔교 옆길 · 그 아래 본 다리 층으로 내려갔다 다시 오를 수도 있다
+  //  ④ 궁문 앞마당 (꼭대기 → 본 다리): 높은 망루에서 내려다보며 골라 덮치거나, 다리 밑 통로로 돌아 들어가 뒤를 잡는다
+  gates: [
+    { x: 1971, y: 656, tower: 84 },
+    { x: 3915, y: 1216, tower: 84 },
+    { x: 5815, y: 376, tower: 84 },
+    { x: 7675, y: 936, tower: 84, exit: true },
   ],
-  // 상자 (발판). stack: 2 = 두 칸 높이
+  // 입구 · 출구 문 (js/flow.js StageDoor): 맵 양 끝 궁궐 문의 문짝 자리. 입구로 걸어 들어오고, 적을 모두 쓰러뜨리면 열리는 출구로 나간다
+  doors: {
+    entry: { x1: 8, x2: 64, h: 224, y: 936, dir: 1 },
+    exit: { x1: 7918, x2: 7974, h: 224, y: 936, dir: 1 },
+  },
+  walkways: [
+    // ①
+    { x1: 899, x2: 1887, y: 656 },
+    // ②
+    { x1: 2055, x2: 2903, y: 656 },
+    { x1: 3267, x2: 3775, y: 796 },
+    { x1: 2903, x2: 3043, y: 1076 },
+    { x1: 2055, x2: 3831, y: 1216 },
+    // ③
+    { x1: 3999, x2: 4391, y: 1216 },
+    { x1: 4498, x2: 5255, y: 1216 },
+    { x1: 4498, x2: 5255, y: 656 },
+    { x1: 5227, x2: 5451, y: 516 },
+    { x1: 5451, x2: 5731, y: 376 },
+    { x1: 5367, x2: 5563, y: 656, crumble: true, regrow: 5 },   // 달려 건너면 무너지기 전에 닿는다 (멈추면 본 다리 층으로 떨어진다)
+    { x1: 5563, x2: 5731, y: 656 },
+    { x1: 5423, x2: 5675, y: 796 },
+    // ④
+    { x1: 5899, x2: 6751, y: 376 },
+    { x1: 6067, x2: 7059, y: 656 },
+  ],
+  // 층 마루(slab) · 기단 · 돌기둥. 높으면 벽을 타고 오른다
+  solids: [
+    // ① 본 다리 · 계단 기단
+    { x1: 72, x2: 1887, top: 936, bottom: 1012, style: 'slab' },
+    { x1: 703, x2: 801, top: 834, bottom: 936 },
+    { x1: 801, x2: 899, top: 745, bottom: 936 },
+    // ② 끊긴 본 다리 · 수로 디딤 기둥
+    { x1: 2055, x2: 2791, top: 936, bottom: 1012, style: 'slab' },
+    { x1: 3155, x2: 3831, top: 936, bottom: 1012, style: 'slab' },
+    { x1: 2973, x2: 3057, top: 1381 },
+    { x1: 3351, x2: 3435, top: 1381 },
+    // ③ 돌기둥 (정비 통로에서 위층까지 벽타기) · 본 다리 층 · 수로 디딤 기둥
+    { x1: 5255, x2: 5367, top: 656 },
+    { x1: 5367, x2: 5731, top: 936, bottom: 1012, style: 'slab' },
+    { x1: 4195, x2: 4279, top: 1381 },
+    // ④ 앞마당 마루(두 군데 뚫림) · 가운데 두 층 기단 · 다리 밑 통로 바닥
+    { x1: 5899, x2: 6835, top: 936, bottom: 1012, style: 'slab' },
+    { x1: 6947, x2: 7437, top: 936, bottom: 1012, style: 'slab' },
+    { x1: 7521, x2: 7591, top: 936, bottom: 1012, style: 'slab' },
+    { x1: 7143, x2: 7395, top: 834, bottom: 936 },
+    { x1: 7199, x2: 7339, top: 732, bottom: 834 },
+    { x1: 5899, x2: 7591, top: 1216 },
+    // 출구 문 앞 마루
+    { x1: 7759, x2: 7910, top: 936 },
+  ],
+  // 다리 밑 정비 통로 · 앞마당 밑 통로 (쇠 트러스 뒷벽 — 그림만)
+  backs: [
+    { x1: 2055, x2: 3831, y1: 1012, y2: 1496 },
+    { x1: 3999, x2: 5255, y1: 1012, y2: 1496 },
+    { x1: 5899, x2: 7591, y1: 1012, y2: 1216 },
+  ],
+  // 다리 교각 (닿지 않는 곳 — 그림만)
+  piers: [
+    { x1: 591, x2: 675, top: 1012 }, { x1: 1123, x2: 1607, top: 1012 },
+    { x1: 5395, x2: 5479, top: 1012 }, { x1: 5619, x2: 5703, top: 1012 },
+  ],
+  // 끓는 수로: 디디면 데어 튀어 오른다. 병사는 들어서지 않는다
+  hotFloors: [
+    { x1: 2055, x2: 3831, kind: 'boil' },
+    { x1: 3999, x2: 5255, kind: 'boil' },
+  ],
+  // 증기 승강판: 정비 통로 ↔ 위층 통로
+  lifts: [{ x1: 4391, x2: 4498, bottom: 1216, top: 656, period: 7 }],
+  // 상자 (발판). y = 놓인 바닥 · stack 2 = 두 칸 높이 — 앞마당 밑 통로에서 뚫린 마루로 다시 오르는 디딤
   crates: [
-    { x: 1040, stack: 1 }, { x: 1086, stack: 2 },
-    { x: 2060, stack: 1 }, { x: 2106, stack: 2 },
-    { x: 2808, stack: 1 }, { x: 2854, stack: 2 },
+    { x: 6859, y: 1216, stack: 2 },
+    { x: 7447, y: 1216, stack: 2 },
   ],
   torches: [
-    { x: 860, y: 456 }, { x: 1400, y: 456 }, { x: 1590, y: 286 },
-    { x: 2340, y: 456 }, { x: 2500, y: 286 }, { x: 2770, y: 456 }, { x: 3130, y: 286 },
+    { x: 1775, y: 936 },
+    { x: 2749, y: 936 }, { x: 3719, y: 1216 },
+    { x: 4321, y: 1216 }, { x: 5675, y: 656 }, { x: 5451, y: 936 },
+    { x: 6793, y: 936 }, { x: 7367, y: 834 }, { x: 7031, y: 656 },
   ],
-  stoneLanterns: [420, 980, 1900, 3440],
-  vents: [560, 1830, 2720, 3380],
+  stoneLanterns: [{ x: 521, y: 936 }, { x: 3211, y: 936 }, { x: 5955, y: 936 }],
+  vents: [{ x: 1011, y: 936 }, { x: 3351, y: 936 }, { x: 5563, y: 936 }, { x: 7311, y: 1216 }],
   gears: [
-    { x: 300, y: 534, r: 26, teeth: 12, spd: 0.6 }, { x: 352, y: 528, r: 16, teeth: 9, spd: -1.0 },
-    { x: 1260, y: 534, r: 30, teeth: 14, spd: -0.45 }, { x: 2010, y: 532, r: 24, teeth: 12, spd: 0.7 },
-    { x: 2064, y: 538, r: 14, teeth: 8, spd: -1.2 }, { x: 2950, y: 534, r: 28, teeth: 13, spd: 0.5 },
+    { x: 493, y: 1094, r: 30, teeth: 14, spd: 0.5 }, { x: 566, y: 1124, r: 18, teeth: 9, spd: -0.9 },
+    { x: 1719, y: 1145, r: 40, teeth: 16, spd: -0.35 },
+    { x: 3155, y: 1094, r: 26, teeth: 12, spd: 0.6 }, { x: 3211, y: 1124, r: 14, teeth: 8, spd: -1.1 },
+    { x: 5129, y: 967, r: 34, teeth: 15, spd: 0.45 },
+    { x: 7059, y: 1119, r: 24, teeth: 12, spd: -0.6 },
   ],
+  reinforce: true,   // 발각되면 징을 울리고 증원이 온다 (CFG.ALARM_*) — 지금 갇힌 구역 · 연호가 선 층에 나타난다
+  // 첫 구역은 신병(rookie: 두건 · 잿빛 군복) — 낫을 막지 못하고 경보도 외치지 않는다. 낫 3연격과 관문을 익히는 자리
   spawns: [
-    { x: 640, y: 456, patrol: [500, 800] },
-    { x: 1320, y: 456, patrol: [1250, 1390] },
-    { x: 1480, y: 456, patrol: [1440, 1570], facing: -1 },
-    { x: 1720, y: 456, patrol: [1660, 1820] },
-    { x: 1260, y: 286, patrol: [1185, 1420] },
-    { x: 1520, y: 286, patrol: [1450, 1630], facing: -1 },
-    { x: 2260, y: 456, patrol: [2200, 2310] },
-    { x: 2440, y: 456, patrol: [2390, 2540] },
-    { x: 2660, y: 456, patrol: [2600, 2730], facing: -1 },
-    { x: 2380, y: 286, patrol: [2210, 2600] },
-    { x: 2990, y: 286, patrol: [2930, 3070] },
-    { x: 3240, y: 286, patrol: [3170, 3300], facing: -1 },
-    { x: 3000, y: 456, patrol: [2920, 3100] },
-    { x: 3330, y: 456, patrol: [3220, 3440] },
+    // ① 다리 입구
+    { x: 1095, y: 936, patrol: [955, 1719], rookie: true },
+    { x: 1663, y: 656, patrol: [1011, 1859], facing: -1, rookie: true },
+    // ② 끊긴 다리
+    { x: 2707, y: 656, patrol: [2111, 2875] },
+    { x: 2195, y: 936, patrol: [2083, 2763] },
+    { x: 3407, y: 936, patrol: [3197, 3803], facing: -1 },
+    { x: 3435, y: 796, patrol: [3295, 3747], facing: -1 },
+    { x: 3071, y: 1216, patrol: [2195, 3747] },
+    // ③ 승강판 탑
+    { x: 4181, y: 1216, patrol: [4055, 4363] },
+    { x: 5143, y: 656, patrol: [4531, 5241], facing: -1 },
+    { x: 5563, y: 936, patrol: [5409, 5703] },
+    { x: 5619, y: 376, patrol: [5479, 5710], facing: -1 },
+    // ④ 궁문 앞마당
+    { x: 6863, y: 656, patrol: [6095, 7031] },
+    { x: 6067, y: 936, patrol: [5927, 6807] },
+    { x: 7045, y: 936, patrol: [6961, 7129] },
+    { x: 7269, y: 732, patrol: [7220, 7318], facing: -1 },
+    { x: 7171, y: 1216, patrol: [6947, 7423] },
+    // ── 2배 배치: 구역마다 기존 병사 수만큼 더 (비어 있던 층 · 긴 마루 먼저)
+    // ①
+    { x: 1520, y: 936, patrol: [1380, 1800], facing: -1, rookie: true },
+    { x: 1180, y: 656, patrol: [930, 1420], rookie: true },
+    // ②
+    { x: 2450, y: 1216, patrol: [2200, 2750] },
+    { x: 3550, y: 1216, patrol: [3300, 3790], facing: -1 },
+    { x: 2650, y: 936, patrol: [2450, 2760], facing: -1 },
+    { x: 3700, y: 936, patrol: [3480, 3800], facing: -1 },
+    { x: 3640, y: 796, patrol: [3420, 3750], facing: -1 },
+    // ③
+    { x: 4880, y: 1216, patrol: [4560, 5200] },
+    { x: 4800, y: 656, patrol: [4560, 5000], facing: -1 },
+    { x: 5550, y: 796, patrol: [5450, 5650] },
+    { x: 5340, y: 516, patrol: [5250, 5430], facing: -1 },
+    // ④
+    { x: 6250, y: 656, patrol: [6100, 6550] },
+    { x: 6550, y: 936, patrol: [6300, 6800], facing: -1 },
+    { x: 6200, y: 1216, patrol: [5950, 6500] },
+    { x: 6650, y: 1216, patrol: [6480, 6820], facing: -1 },
+    { x: 6650, y: 376, patrol: [6560, 6730] },
   ],
-  checkpoints: [150, 980, 1960],
+  // 체크포인트: 관문을 지나자마자 (그 문이 난 층)
+  checkpoints: [{ x: 181, y: 936 }, { x: 2111, y: 656 }, { x: 4055, y: 1216 }, { x: 5955, y: 376 }],
   hints: [
-    { x: 330, text: 'Q 낫 모드 — 좌클릭 3연격 (3타는 넉백)' },
-    { x: 990, text: '연막으로 시야를 가리면 적은 혼란에 빠진다 · 연기가 횃불에 닿으면 폭발' },
-    { x: 1970, text: '연막 속 혼란한 적은 낫 한 번에 — 일격 처치' },
+    { x: 633, text: '좌클릭 낫 3연격 · 우클릭을 누르고 있으면 연막 분사 · 두건 쓴 신병은 낫을 막지 못한다 — 계단 기단을 올라 위층 문으로' },
+    { x: 2111, text: '관문 탑의 문은 층마다 다르다 — 이번 문은 다리 밑 정비 통로에 있다 · 끊긴 다리 아래로 내려가라 (수로는 데인다)' },
+    { x: 4055, text: '문은 꼭대기에 — 승강판을 타거나 돌기둥에 붙어 Space로 타고 올라라 · 잔교는 밟으면 무너진다' },
+    { x: 5955, text: '높은 망루에서 병사를 내려다보고 골라 덮쳐라 — 뚫린 마루 아래 통로로 돌아가면 뒤를 잡는다 · 연막에 가둔 적 위에서 좌클릭하면 돌진' },
   ],
 });
