@@ -110,7 +110,7 @@ const G = {
     this.fireZones = [];
     this.level.torches.forEach((t) => t.reset());
     this.snapCamera();
-    // 다시 일어선다: 어둠 속에서 무릎 꿇었다가 낫을 짚고 일어서는 동안(REVIVE_TIME) 장막이 걷힌다 (안내 글자는 없다)
+    // 다시 일어선다: 어둠 속에서 웅크렸다 일어서는 동안(REVIVE_TIME) 장막이 걷힌다 (안내 글자는 없다)
     const P = this.player;
     P.reviveT = CFG.REVIVE_TIME;
     P.anim.play('respawn', true);
@@ -241,7 +241,7 @@ const G = {
 
     P.update(dt, this);
     for (const e of this.enemies) if (!e.removed) e.update(dt, this);
-    Guard.separate(this.enemies, dt);
+    Guard.separate(this.enemies, dt, this.level);
     if (this.level.pits.length) this.updateFalls();   // 맵 6: 골목 틈으로 떨어진 연호 · 적
     this.smoke.update(dt, this.level, this.fx);
 

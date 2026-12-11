@@ -305,7 +305,14 @@ class Level {
       }
     }
     if (b.vy >= 0) {
-      for (const p of this.platforms) {
+      // 몸 한가운데가 승강판 위면 승강판을 먼저 본다 — 굴 바닥이 마루 · 덩어리 윗면과 같은 높이여도 판 위에 선 것으로 쳐야
+      // 판이 오를 때 실려 간다 (마루를 먼저 잡으면 판이 몸을 뚫고 올라가 버린다 — 맵 2 첫 승강판 · 맵 3 승강판).
+      // 판 가장자리 옆 마루에 선 몸은 아래에서 전처럼 마루를 먼저 잡는다
+      for (const l of this.lifts) {
+        if (b.dropT > 0 || b.x < l.x1 || b.x > l.x2) continue;
+        if (prevY <= l.y + 1 + (l.rise || 0) && b.y >= l.y) { b.y = l.y; b.vy = 0; b.onGround = true; b.plat = l; break; }
+      }
+      if (!b.onGround) for (const p of this.platforms) {
         if (p.gone || (b.dropT > 0 && p.kind !== 'solid')) continue;   // S+Space로 내려가는 중엔 발판만 통과 (담장 위는 아님)
         if (b.x + b.hw * 0.5 < p.x1 || b.x - b.hw * 0.5 > p.x2) continue;
         // 올라오는 승강판은 이번 프레임에 오른 만큼(rise) 더 너그럽게 받아 준다 (빠져 떨어지지 않게)
@@ -472,12 +479,44 @@ class Level {
         G.fx.embers(P.x, gy - 6, hot ? 10 : 4, 14);
         SFX.sizzle();
       }
+      // 병사가 바닥에 내려서면 가까운 둑으로 옮긴다. 둑 자리가 벽 · 관문 탑 · 돌기둥 속이면(벽으로 둘러싸인 웅덩이) 옮기지 않고
+      // 데어 쓰러진다 — 벽 속에 넣으면 다음 프레임에 도로 밀려 들어와 벽에 박힌 채 떨게 된다
       for (const e of G.enemies) {
         if (e.dead || Math.abs(e.y - gy) > 0.5 || e.x <= f.x1 - e.hw || e.x >= f.x2 + e.hw) continue;
-        e.x = e.x - f.x1 < f.x2 - e.x ? f.x1 - e.hw : f.x2 + e.hw;
-        e.vx = 0;
+        const x = this.hotBank(e, f, gy);
+        if (x != null) { e.x = x; e.vx = 0; continue; }
+        G.fx.steam(e.x, gy - 4, 12, { ang: -Math.PI / 2, smin: 60, smax: 170, c: f.kind === 'boil' ? '#e8e0ea' : '#b8a0a0', a: 0.65, r1: 16, rise: 34 });
+        G.fx.embers(e.x, gy - 6, f.kind === 'boil' ? 4 : 10, 16);
+        SFX.from(e.x, gy).sizzle();
+        e.die(G, 'fire');
       }
     }
+  }
+  // 끓는 바닥에 내려선 병사를 옮길 둑: 양쪽 가장자리 중 몸이 들어가는(덩어리와 겹치지 않고 디딜 곳이 있는) 가까운 쪽. 300px보다 멀면 없음
+  hotBank(e, f, gy) {
+    const h = e.h || 92, [lo, hi] = this.arena(e.x);
+    const ok = (x) => x - e.hw >= lo && x + e.hw <= hi && this.fits(x, gy, e.hw, h) && this.supported(x, gy);
+    const c = [f.x1 - e.hw, f.x2 + e.hw].filter(ok).sort((a, b) => Math.abs(a - e.x) - Math.abs(b - e.x))[0];
+    return c != null && Math.abs(c - e.x) <= 300 ? c : null;
+  }
+  // 증기 승강판이 지나갈 길 — 발이 y에 닿은 몸(가로 x±hw)이 판이 오르내리는 굴에 걸쳐 있고, 판이 그 몸 쪽으로 다가오는 중이면 그 판
+  //  (위에서 내려오거나 아래에서 올라오는 중, 또는 판이 지금 몸 높이 안에 있다. 판 위에 탄 몸은 판과 높이가 같아 걸리지 않는다)
+  //  판은 길에 선 몸을 밀어내지 않고 지나가므로 그대로 서 있으면 판이 몸을 가르는 것처럼 보인다 — 적은 이 자리를 비켜선다
+  liftCrossing(x, y, hw, h) {
+    for (const l of this.lifts) {
+      if (x + hw <= l.x1 + 1 || x - hw >= l.x2 - 1 || y < l.top - 2 || y > l.bottom + 2) continue;
+      if ((l.moving < 0 && l.y < y - 2) || (l.moving > 0 && l.y > y + 2) || (l.y < y - 2 && l.y > y - h)) return l;
+    }
+    return null;
+  }
+  // (x, 발 y)에서 떨어지면 끓는 바닥 · 불씨 도랑에 내려서는가 (병사가 그 위 끝에서 멈춰 서는 데 쓴다)
+  hotBelow(x, y) {
+    if (!this.hotFloors.length) return false;
+    const s = this.surfaceBelow(x, y + 1);
+    return this.hotFloors.some((f) => {
+      const gy = f.y == null ? this.groundY : f.y;
+      return Math.abs(s.y - gy) < 0.5 && (!s.plat || s.plat.kind === 'solid') && x > f.x1 && x < f.x2;
+    });
   }
 
   // 무너지는 마루: 연호가 밟으면 흔들리다가 CRUMBLE_DELAY 뒤 무너진다 (한 번 밟으면 멈추지 않는다)

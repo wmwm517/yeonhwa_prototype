@@ -3,14 +3,11 @@
 실행:  python tools/slice_ui.py
 출력:  asset/ui_slices/*.png  +  asset/ui_slices/layout.js (좌표 정보)
 
-- ui_base.png        : HP/STEAM 채움을 지운 프레임, 두 모드 박스 모두 비활성 상태
-- ui_base_bars.png   : ui_base에서 모드 박스 줄을 지운 것 (게임은 이것을 쓴다 — 좌클릭 낫 · 우클릭 연막)
+- ui_base_bars.png   : HP/STEAM 채움과 모드 박스 줄을 지운 프레임 (모드 전환이 없다 — 좌클릭 낫 · 우클릭 연막)
 - hp_fill.png        : 트랙 전체 길이로 늘린 HP 채움 (트랙 모양으로 마스킹)
 - hp_fill_lag.png    : 피해 잔상용 밝은 HP 채움
 - steam_fill.png     : STEAM 채움
 - steam_fill_dry.png : 고갈 상태(회색) STEAM 채움
-- mode_smoke_on.png  : 활성화된 '연막' 박스
-- mode_scythe_on.png : 활성화된 '낫' 박스
 UI 시안이 바뀌면 이 스크립트를 다시 돌리면 된다. 좌표가 크게 바뀌면 아래 상수를 조정.
 """
 import json
@@ -193,10 +190,8 @@ def main():
                 if (x, y + dy) not in mask and is_fill(bp[x, y + dy]):
                     bp[x, y + dy] = TRACK + (255,)
 
-    # 모드 박스: 베이스에는 둘 다 비활성, 활성 버전은 따로
-    smoke_on = img.crop(SMOKE_BOX)
+    # 모드 박스: 비활성 상태로 칠해 둔다 (자를 때의 내용 영역이 원래와 같도록 — 박스 줄은 bars_only가 지운다)
     smoke_off = remap_box(img, SMOKE_BOX, (22, 18, 18), (182, 168, 158), 12, 255)
-    scythe_on = remap_box(img, SCYTHE_BOX, (16, 12, 10), (255, 246, 227), 22, 178)
     base.paste(smoke_off, SMOKE_BOX[:2])
 
     # 내용 영역으로 자르기 (희미한 잡티 제외)
@@ -207,15 +202,12 @@ def main():
     def rel(p):
         return [p[0] - cx0, p[1] - cy0]
 
-    base.save(os.path.join(OUT, "ui_base.png"))
     sx, sy = rel(SMOKE_BOX)
     bars_only(base, sx - 29, sy - 25).save(os.path.join(OUT, "ui_base_bars.png"))
     hp_fill.save(os.path.join(OUT, "hp_fill.png"))
     hp_lag.save(os.path.join(OUT, "hp_fill_lag.png"))
     st_fill.save(os.path.join(OUT, "steam_fill.png"))
     st_dry.save(os.path.join(OUT, "steam_fill_dry.png"))
-    smoke_on.save(os.path.join(OUT, "mode_smoke_on.png"))
-    scythe_on.save(os.path.join(OUT, "mode_scythe_on.png"))
 
     layout = {
         "base": [base.width, base.height],
