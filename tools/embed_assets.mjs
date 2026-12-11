@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // 게임 캔버스(#game)에 그려지는 그림만. HUD 캔버스용 UI 조각은 셰이더를 거치지 않으므로 넣지 않는다
-const FILES = ['asset/player_sheet.png'];   // 연호 — tools/build_player_sheet.py가 asset/player_*.png로 만든다
+// 연호 · 병사 — tools/build_sprite_sheets.py가 asset/player_v3.png · asset/enemy.png로 만든다
+const FILES = ['asset/player_sheet.png', 'asset/enemy_sheet.png'];
 
 const lines = FILES.map((f) => {
   const b64 = fs.readFileSync(path.join(root, f)).toString('base64');

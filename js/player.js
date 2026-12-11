@@ -45,10 +45,10 @@ class Player {
   // 카메라가 앞을 내다보는 쪽: 벽에 붙거나 벽을 타고 오르는 동안은 몸이 바깥을 봐도 벽 너머(넘어갈 쪽)를 비춘다
   get lookDir() { return this.wall || (this.kickT > 0 ? -this.facing : this.facing); }
 
-  // 연기가 나오는 곳: 곰방대를 문 프레임(연막 분사)이면 대통, 아니면 입 (낫을 든 그림에는 곰방대가 없다)
+  // 연기가 나오는 곳: 입 (player_v3 연기 모드는 갓 드림으로 얼굴을 가린 채 내뿜는다 — 곰방대 프레임(pipe)은 지금 시트에 없다)
   muzzle() {
     const f = this.anim.fr;
-    return this.anim.toWorld(f.pipe || f.mouth, this.x, this.y, this.facing, PLAYER_SCALE);
+    return this.anim.toWorld(f.pipe || f.mouth, this.x, this.y, this.drawFacing, PLAYER_SCALE);
   }
   get pipeOut() { return !!this.anim.fr.pipe; }
 
@@ -57,7 +57,7 @@ class Player {
     const b = this.anim.fr.blade;
     if (!b) return null;
     const p = u < 0.5 ? lerp2(b[0], b[1], u * 2) : lerp2(b[1], b[2], (u - 0.5) * 2);
-    return this.anim.toWorld(p, this.x, this.y, this.facing, PLAYER_SCALE);
+    return this.anim.toWorld(p, this.x, this.y, this.drawFacing, PLAYER_SCALE);
   }
 
   // ── 업데이트 ───────────────────────────────────────────
@@ -83,7 +83,7 @@ class Player {
 
     if (this.cine) { this.updateCine(dt, G); return; }
 
-    // 다시 일어서는 중 (사망 → 체크포인트): 무릎 꿇었다가 낫을 짚고 일어서는 동안은 조작 없이 제자리
+    // 다시 일어서는 중 (사망 → 체크포인트): 웅크렸다 일어서는 동안은 조작 없이 제자리
     if (this.reviveT > 0) {
       this.vx = 0;
       this.vy = Math.min(this.vy + CFG.GRAVITY * dt, CFG.MAX_FALL);
@@ -334,7 +334,7 @@ class Player {
     else if (!this.onGround && (this.wall || this.kickT > 0)) name = this.vy < -40 ? 'wallClimb' : 'wallSlide';
     else if (!this.onGround) {
       // 땅에서 막 뛰었을 때만 도약 프레임부터, 공중에서 다시 오를 때(벽 차기·공중 베기 뒤)는 상승 프레임부터.
-      // 2단 점프의 공중제비는 내려오기 시작해도 한 바퀴를 마저 돈다 (다 돌면 오르는 동안은 마지막 프레임, 내려오면 fall)
+      // 2단 점프의 공중제비는 내려오기 시작해도 끝까지 돈다 (다 돌면 오르는 동안은 마지막 프레임, 내려오면 fall)
       if (A.name === 'doubleJump' && (!A.done || this.vy < 0)) name = 'doubleJump';
       else if (this.vy >= 0) name = 'fall';
       else name = A.name === 'jump' || A.name === 'idle' || A.name === 'run' || A.name === 'land' ? 'jump' : 'airJump';
@@ -520,7 +520,7 @@ class Player {
     let frame = 0, tx = this.x, ty = this.y, left = 0;
     if (b.t < D && b.t >= W) {
       // 달려듦: 적 앞(몸 가운데에서 34px)까지. 적이 움직이면 따라간다
-      frame = b.t < W + b.dashT / 2 ? 1 : 2;
+      frame = 1;
       if (!e.dead && !e.removed) { const hb = e.hurtbox(); b.cx = hb.x + hb.w / 2; b.fy = hb.y + hb.h; }
       tx = b.cx - b.dir * 34; ty = b.fy; left = D - b.t;
       b.ghostT -= dt;
@@ -530,7 +530,7 @@ class Player {
         G.fx.steam(this.x - b.dir * 10, this.y - 50 + U.rand(-16, 16), 1, { ang: b.dir > 0 ? Math.PI : 0, smin: 20, smax: 60, c: '#e6dcec', a: 0.4, r1: 12 });
       }
     } else if (b.t >= D && b.t < S) {
-      frame = 3;
+      frame = b.t < D + CFG.BLOW_STRIKE / 2 ? 2 : 3;   // 낫을 휘둘러 → 크게 휘돌린다
       if (!b.hit) { b.hit = true; this.blowStrike(G); }
       tx = b.x1; ty = b.y1; left = S - b.t;
     } else if (b.t >= S) { this.endBlow(G); this.updateAnim(dt); return; }
@@ -629,10 +629,16 @@ class Player {
   }
 
   // ── 그리기 ─────────────────────────────────────────────
+  // 벽타기 그림(wall)은 벽을 보고 그려져 있다 — 몸은 벽을 등지지만(facing = -wall) 그림은 벽 쪽으로 돌린다
+  get drawFacing() {
+    const n = this.anim.name;
+    return n === 'wallSlide' || n === 'wallClimb' ? -this.facing : this.facing;
+  }
+
   // 프레임 한 장을 기준점(몸 중심 · 발바닥)에 맞춰 PLAYER_SCALE(1)로. 왼쪽을 볼 때는 scale(-1, 1)
   // ghost = 연막 속에서 비치는 실루엣
   render(ctx, ghost = false) {
-    const A = this.anim, S = PLAYER_SCALE, rot = 0;
+    const A = this.anim, S = PLAYER_SCALE, F = this.drawFacing;
     if (this.doorVis <= 0.01 || (ghost && this.doorVis < 1)) return;   // 스테이지 문 안 (js/flow.js)
     let alpha = 1;
     if (this.dead) {
@@ -644,14 +650,14 @@ class Player {
     }
     alpha *= this.doorVis;
     ctx.globalAlpha = ghost ? 0.42 : alpha;
-    A.draw(ctx, this.x, this.y, this.facing, S, ghost ? ASSETS.tint.cream : ASSETS.sheet, rot);
+    A.draw(ctx, this.x, this.y, F, S, ghost ? ASSETS.tint.cream : ASSETS.sheet);
     if (!ghost && this.doorLit < 1) {   // 문 안 어둠으로 들어갈수록 실루엣이 된다
       ctx.globalAlpha = alpha * (1 - this.doorLit);
-      A.draw(ctx, this.x, this.y, this.facing, S, ASSETS.tint.shade, rot);
+      A.draw(ctx, this.x, this.y, F, S, ASSETS.tint.shade);
     }
     if (!ghost && this.flashT > 0) {
       ctx.globalAlpha = Math.min(1, this.flashT / 0.1) * alpha;
-      A.draw(ctx, this.x, this.y, this.facing, S, ASSETS.tint.white, rot);
+      A.draw(ctx, this.x, this.y, F, S, ASSETS.tint.white);
     }
     ctx.globalAlpha = 1;
     if (ghost || this.dead || this.doorLit < 0.5) return;

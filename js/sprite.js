@@ -1,55 +1,83 @@
 'use strict';
 // ─────────────────────────────────────────────────────────────
-// 연호 스프라이트 — asset/player_sheet.png
-//  원본 asset/player_*.png 12장(기준 그림 player_v2 · idle 4 · walking 8 · jump 4 · smoke 8 · wall 6 · death 6 ·
-//  attack 3타 × 5 · parring 4 · blow 6 · doublejump 6 · respawn 6)을 tools/build_player_sheet.py가 같은 배율(서 있을 때 키 ≈ 116px)로 줄여 한 장에 묶었다.
-//  프레임 표(시트 안 사각형 · 기준점 · 낫날 · 대통 · 입)는 js/player_frames.js (자동 생성)
+// 스프라이트 — 연호 asset/player_sheet.png · 병사 asset/enemy_sheet.png
+//  원본 도트 그림(asset/player_v3*.png · asset/enemy.png, 64×64 칸)을 tools/build_sprite_sheets.py가 2배(가장 가까운 점)로 키워
+//  한 장씩 묶었다 (동작마다 따로 그린 player_v3_*.png는 크게 그려져 있어 64px 칸으로 줄이고 player_v3 색으로 맞춘 뒤). 프레임 표(시트 안 사각형 · 기준점 · 낫날 · 입 / 창끝 · 보일러 · 눈)는 js/player_frames.js · js/enemy_frames.js (자동 생성)
 // SpriteAnimator: 애니메이션 이름과 현재 프레임을 따로 들고, 다른 애니메이션이 되면 프레임 0부터,
 //  실제 경과 시간(dt)으로 프레임을 넘기고, 프레임의 기준점(몸 중심 · 발바닥)을 (x, y)에 맞춰 1:1로 그린다.
-//  원본은 모두 오른쪽을 본다 — 벽타기만 왼쪽이 벽(손 · 발이 닿는 쪽)이다
+//  원본은 모두 오른쪽을 본다 (병사 원본은 왼쪽을 보지만 시트를 만들 때 뒤집었다)
+//  frames의 한 칸은 strip 안의 번호, 또는 다른 줄의 프레임을 빌려 쓸 때 [줄 이름, 번호]
 // ─────────────────────────────────────────────────────────────
 const PLAYER_SPRITE = {
   src: PLAYER_FRAMES.src,
   strips: PLAYER_FRAMES.strips,
-  // strip: 원본 시트 · frames: 그 시트의 몇 번째 프레임들 · loopFrom: 반복할 때 돌아갈 자리 (frames 안의 순번)
+  // strip: 줄 · frames: 그 줄의 몇 번째 프레임들 · loopFrom: 반복할 때 돌아갈 자리 (frames 안의 순번)
+  // 줄: player_v3.png 6줄(walk · attack · jump · smoke · idle · hit) + 동작마다 따로 그린 그림
+  //  run(player_v3_running) · dash · blow(player_v3_dashattack) · death · djump(player_v3_doublejump) · revive(player_v3_respawn) · wall
   anims: {
     idle:     { strip: 'idle', frames: [0, 1, 2, 3], fps: 5, loop: true },
-    run:      { strip: 'walk', frames: [0, 1, 2, 3, 4, 5, 6, 7], fps: 13, loop: true },
+    run:      { strip: 'run', frames: [0, 1, 2, 3, 4, 5, 6, 7], fps: 14, loop: true },     // 방향키를 누르면 늘 이 달리기
     walk:     { strip: 'walk', frames: [0, 1, 2, 3, 4, 5, 6, 7], fps: 7.5, loop: true },   // 스테이지 문을 드나드는 걸음 (CFG.DOOR_WALK)
-    dash:     { strip: 'walk', frames: [7], fps: 10, loop: false },             // 몸을 앞으로 내던진 보폭
+    // 대시 (Shift): 박차고(0) → 내달려(1·2) → 멈춰 선다(3) — 대시 시간(CFG.DASH_TIME 0.17초)에 한 번
+    dash:     { strip: 'dash', frames: [0, 1, 2, 3], fps: 24, loop: false },
     jump:     { strip: 'jump', frames: [0, 1, 2], fps: 12, loop: false },       // 웅크렸다가 → 솟구쳐 → 다리를 접는다
     airJump:  { strip: 'jump', frames: [1, 2], fps: 10, loop: false },          // 공중에서 다시 오를 때 (벽 차기 · 공중 베기 뒤)
-    // 2단 점프: 발밑에 바람 고리 → 웅크려 → 거꾸로 한 바퀴 → 펼쳐 내려선다 (0.43초 — 2단 점프로 솟는 0.38초 동안 한 바퀴)
+    // 2단 점프: 웅크려 → 발밑에 바람 고리를 차고 공중제비 → 몸을 편다
     doubleJump: { strip: 'djump', frames: [0, 1, 2, 3, 4, 5], fps: 14, loop: false },
     fall:     { strip: 'jump', frames: [3], fps: 10, loop: false },
     land:     { strip: 'jump', frames: [0], fps: 10, loop: false },             // 높이서 떨어졌을 때 잠깐 웅크림
-    // 낫 3연격: 타마다 다섯 프레임을 그 타의 공격 시간(ATTACKS[n].dur)에 맞춰 한 번 재생한다
-    attack1:  { strip: 'attack1', frames: [0, 1, 2, 3, 4], fps: 20, loop: false },   // 가로 베기
-    attack2:  { strip: 'attack2', frames: [0, 1, 2, 3, 4], fps: 20, loop: false },   // 내려찍기
-    attack3:  { strip: 'attack3', frames: [0, 1, 2, 3, 4], fps: 13, loop: false },   // 올려 베고 뛰어올라 휘두르기
-    // 연막 분사: 곰방대를 입에 물고(1~2) 연기를 내뿜는 프레임(2~4)을 분사하는 동안 반복 → 멈추면 곰방대를 내리고 낫을 든다
-    smoke:    { strip: 'smoke', frames: [1, 2, 3, 4], fps: 8, loop: true, loopFrom: 1 },
-    smokeEnd: { strip: 'smoke', frames: [5, 6, 7], fps: 12, loop: false },
-    hurt:     { strip: 'death', frames: [0], fps: 10, loop: false },            // 맞고 젖혀진 첫 프레임 (CFG.HURT_LOCK 동안)
-    death:    { strip: 'death', frames: [0, 1, 2, 3, 4, 5], fps: 9, loop: false },
-    // 다시 일어섬 (사망 → 체크포인트): 무릎 꿇은 채 → 낫을 짚고 → 일어선다 (CFG.REVIVE_TIME 동안 — Player.reviveT)
+    // 낫 3연격: 타마다 자기 프레임을 그 타의 공격 시간(ATTACKS[n].dur)에 맞춰 한 번 재생한다
+    attack1:  { strip: 'attack', frames: [1, 2, 3], fps: 14, loop: false },          // 치켜들었다가 → 앞으로 내리베기
+    attack2:  { strip: 'attack', frames: [3, 4, 5], fps: 14, loop: false },          // 낮은 자리에서 → 올려 베기
+    attack3:  { strip: 'attack', frames: [0, 1, 2, 3, 4, 5], fps: 15, loop: false }, // 크게 내리베고 올려 베기 (뛰어오르며)
+    // 연막 분사: 갓 드림을 끌어내려 얼굴을 가린다(0~4) → 분사하는 동안 4~7 반복 → 멈추면 드림을 올린다
+    smoke:    { strip: 'smoke', frames: [0, 1, 2, 3, 4, 5, 6, 7], fps: 12, loop: true, loopFrom: 4 },
+    smokeEnd: { strip: 'smoke', frames: [6, 3, 1, ['idle', 0]], fps: 14, loop: false },
+    hurt:     { strip: 'hit', frames: [0, 1, 2, 3], fps: 12, loop: false },     // 맞고 젖혀진다 (CFG.HURT_LOCK 동안)
+    // 죽음 (HP 0): 휘청이다 → 갓이 날아가며 쓰러져 → 엎어진다 (마지막 프레임에 머문다)
+    death:    { strip: 'death', frames: [0, 1, 2, 3, 4, 5], fps: 10, loop: false },
+    // 다시 일어섬 (사망 → 체크포인트): 웅크린 채 → 몸을 일으켜 → 선다 (CFG.REVIVE_TIME 0.95초 동안, 마지막 프레임에 머문다)
     respawn:  { strip: 'revive', frames: [0, 1, 2, 3, 4, 5], fps: 7, loop: false },
-    // 잠입·탈출: 가마·병풍 뒤에 웅크려 숨기 / E를 누르는 동안 핵심 부품을 거듭 내려찍기 (3번째 프레임에 닿는다)
+    // 잠입·탈출: 가마·병풍 뒤에 웅크려 숨기 / E를 누르는 동안 핵심 부품을 거듭 내려찍기 (4번째 프레임에 닿는다)
     crouch:   { strip: 'jump', frames: [0], fps: 10, loop: false },
-    hack:     { strip: 'attack2', frames: [0, 1, 2, 3, 4], fps: 10, loop: true },
-    // 벽타기: 벽에 붙어 미끄러질 때는 한 프레임, 벽을 차고 오를 때는 손발을 번갈아 뻗는다
-    wallSlide: { strip: 'wall', frames: [0], fps: 10, loop: false },
-    wallClimb: { strip: 'wall', frames: [0, 1, 2, 3, 4, 5], fps: 14, loop: true },
+    hack:     { strip: 'attack', frames: [0, 1, 2, 3, 5], fps: 10, loop: true },
+    // 벽타기: 그림은 벽을 보고 있다(벽이 오른쪽) — Player.drawFacing이 벽 쪽으로 돌려 그린다
+    //  붙어 미끄러질 때는 벽을 짚은 한 프레임(3) · 벽을 차고 오를 때는 뛰어붙어(0) → 손발을 번갈아 뻗는다(1~3)
+    wallSlide: { strip: 'wall', frames: [3], fps: 10, loop: false },
+    wallClimb: { strip: 'wall', frames: [0, 1, 2, 3], fps: 12, loop: true, loopFrom: 1 },
     mantle:   { strip: 'jump', frames: [1, 0], fps: 10, loop: false },          // 모서리를 잡고 몸을 끌어올렸다가 웅크려 올라선다
-    // 패링: 낫자루를 비스듬히 세우고 기다린다 → 막아 내면 불꽃이 튀고(1) 날을 튕겨 올렸다가(2) 다시 선다(3) · 헛치면 바로 선 자세(3)
-    parry:    { strip: 'parry', frames: [0], fps: 10, loop: false },
-    parryHit: { strip: 'parry', frames: [1, 2, 3], fps: 12, loop: false },
-    parryEnd: { strip: 'parry', frames: [3], fps: 10, loop: false },
-    // 돌진 일격 (연막 모드 좌클릭): 준비(0) · 달려듦(1·2) · 꿰뚫어 베기(3)는 Player.updateBlow가 단계마다 직접 고른다 → 마무리(4·5)
+    // 돌진 일격 (연기에 갇힌 적 쪽으로 좌클릭): 준비(0) · 달려듦(1) · 베기(2→3)는 Player.updateBlow가 단계마다 직접 고른다
+    //  → 마무리: 낫을 휘돌린 끝(4) → 낫을 거두고 선다(5)
     blow:     { strip: 'blow', frames: [0, 1, 2, 3], fps: 20, loop: false },
     blowEnd:  { strip: 'blow', frames: [4, 5], fps: 9, loop: false },
   },
-  parryPoint: [28, -74],   // 막아 낸 자리 (기준점에 대해, 오른쪽을 볼 때) — 패링 1번째 프레임의 낫자루에 불꽃이 튀는 곳
+};
+
+// 병사 (일반 · 신병 · 기계 보병이 같은 그림을 색만 바꿔 쓴다 — ASSETS.enemy[변형])
+//  원본 줄: 느린 걸음(walk) · 추적(chase) · 공격(attack) · 점프(jump) · 서 있기(idle) · 피격(hit) · 죽음(death)
+const ENEMY_SPRITE = {
+  src: ENEMY_FRAMES.src,
+  strips: ENEMY_FRAMES.strips,
+  anims: {
+    idle:    { strip: 'idle', frames: [0, 1, 2, 3], fps: 4, loop: true },
+    walk:    { strip: 'walk', frames: [0, 1, 2, 3, 4, 5, 6, 7], fps: 8, loop: true },     // 순찰 · 수색 (빠르기에 맞춰 fps를 바꾼다)
+    chase:   { strip: 'chase', frames: [0, 1, 2, 3, 4, 5, 6, 7], fps: 12, loop: true },  // 교전 중 쫓기 · 불붙어 날뛰기
+    ready:   { strip: 'attack', frames: [0], fps: 10, loop: false },             // 교전 중 멈춰 서서 창을 겨눈 자세 (정면 방어)
+    // 찌르기: 예비동작(창을 당긴다) → 찌름 → 거둠 (Guard.updateAttack 단계마다)
+    windup:  { strip: 'attack', frames: [0, 1], fps: 5, loop: false },
+    thrust:  { strip: 'attack', frames: [2, 3, 4], fps: 22, loop: false },
+    recover: { strip: 'attack', frames: [5, 6, 7], fps: 7, loop: false },
+    // 점프: 웅크림(1) → 솟구침(2) → 떨어짐(3). 도약 찌르기(CFG.LEAP_*)는 웅크림으로 예고하고, 내려서며 찌른다(공격 4번째 프레임)
+    crouch:  { strip: 'jump', frames: [1], fps: 10, loop: false },
+    rise:    { strip: 'jump', frames: [2], fps: 10, loop: false },
+    fall:    { strip: 'jump', frames: [3], fps: 10, loop: false },
+    slam:    { strip: 'attack', frames: [4], fps: 10, loop: false },
+    hit:     { strip: 'hit', frames: [0, 1, 2, 3], fps: 16, loop: false },       // 경직 · 방어가 깨져 휘청임
+    death:   { strip: 'death', frames: [0, 1, 2, 3, 4, 5, 6, 7], fps: 14, loop: false },
+    // 맵 4 기계 보병: 잠든 동안 웅크려 있다가(점프 1번째 프레임) 깨어나며 선다
+    kneel:   { strip: 'jump', frames: [1], fps: 10, loop: false },
+    stand:   { strip: 'jump', frames: [0], fps: 10, loop: false },
+  },
 };
 
 class SpriteAnimator {
@@ -93,8 +121,13 @@ class SpriteAnimator {
   }
 
   get count() { return this.anim.frames.length; }
-  // 지금 프레임의 표 { x, y, w, h, ax, ay, blade?, pipe?, mouth }
-  get fr() { return this.sheet.strips[this.anim.strip][this.anim.frames[this.frame]]; }
+  // 재생한 정도 (0 → 1, 마지막 프레임에 머무는 동안은 1)
+  get progress() { return this.done ? 1 : Math.min(1, (this.frame + this.time * this.fps) / this.count); }
+  // 지금 프레임의 표 { x, y, w, h, ax, ay, 점들 }
+  get fr() {
+    const f = this.anim.frames[this.frame];
+    return Array.isArray(f) ? this.sheet.strips[f[0]][f[1]] : this.sheet.strips[this.anim.strip][f];
+  }
 
   // 지금 프레임을 그대로 남겨 두는 기록 (잔상용)
   snapshot(image) { return { image, fr: this.fr }; }

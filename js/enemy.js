@@ -1,166 +1,19 @@
 'use strict';
 // ─────────────────────────────────────────────────────────────
 // 일반 병사 1종 (7.3) — 창 근접 공격, 낫 3타 처치
-// 왕의 제어 장치가 달린 증기 의수(붉은 불빛)를 단 경비병 (스토리보드 CUT 03)
+// 그림: asset/enemy.png 도트 스프라이트 (js/sprite.js ENEMY_SPRITE — 느린 걸음 · 추적 · 공격 · 점프 · 서 있기 · 피격 · 죽음)
+//  게임 상태에서 애니메이션을 고르고(spriteName) 판정은 그림과 상관없이 게임 로직으로 처리한다. 둘레에 1px 어두운 외곽선
 // 경계도: 평상(순찰) → 의심(?) → 교전(!) Y-20~22
 // 정면 방어: 교전 중인 병사는 정면 낫을 창대로 막는다 (guardHit · CFG.GUARD_*). 3타는 방어를 깨뜨린다.
-//  신병(rookie): 전립 대신 무명 두건 · 잿빛 푸른 군복 — 막지 못하고 경보도 외치지 않는다 (맵 1 초반)
+//  신병(rookie): 잿빛 푸른 군복 — 막지 못하고 경보도 외치지 않고 도약하지 않는다 (맵 1 초반)
 // 경보: 교전에 들어간 병사가 징을 울리며 외친다 (shoutT — game.js updateAlarm) → 다 외치면 증원
-// 맵 4의 기계 보병(mech): 놋쇠 얼굴판 · 등에 멘 보일러 · 붉은 눈구멍. 경보 전에는 무릎을 꿇고 잠들어 있다가(dormant)
-//  컷신에서 깨어나(wake) 김을 뿜고 일어서서 창을 비스듬히 겨눈 채 순찰한다
+// 도약 찌르기: 교전 중 연호가 조금 떨어져 있거나 반 층 위에 서 있으면 웅크려 예고하고 뛰어올라 내려서며 창을 내리찍는다 (CFG.LEAP_*)
+// 맵 4의 기계 보병(mech): 무쇠빛 군복 · 등에 멘 보일러 · 붉은 눈. 경보 전에는 웅크려 잠들어 있다가(dormant)
+//  컷신에서 깨어나(wake) 김을 뿜고 일어서서 순찰한다
 // ─────────────────────────────────────────────────────────────
-const GC = {
-  hat: '#161018', hatHi: '#3a2e3e', plume: '#c2283a', plumeHi: '#e8505a',
-  skin: '#c08a68', skinSh: '#7a4a3c', eye: '#2a1418', eyeRed: '#ff3a3a',
-  red: '#8e2433', redDk: '#651a27', redHi: '#a83440', vest: '#241a24', vestHi: '#3a2a36',
-  belt: '#2e2a44', gold: '#c9a04a', white: '#d8d0c4',
-  pants: '#2b1d28', pantsDk: '#1e141c', wrap: '#cfc6b8', wrapDk: '#958a82', shoe: '#120c12',
-  brass: '#b8893a', brassDk: '#6e5022', brassHi: '#e0b860', joint: '#ff2a3a', jointDim: '#8a1a26',
-  shaft: '#5a3a26', steel: '#d8dde6', steelDk: '#8a93a6', tassel: '#c22a3a',
-  iron: '#2e2a36', ironHi: '#4e4658', ironDk: '#16121a', visor: '#ff3a2a', visorDim: '#2a1418', pilot: '#ffb040',
-  cloth: '#c8bca8', clothHi: '#e6dccb', clothDk: '#8a7e70',   // 신병 두건
-};
-// 신병 군복: 붉은 군복 대신 잿빛 푸른 무명 (멀리서도 전립 쓴 병사와 갈린다)
-const GC_ROOKIE = Object.assign({}, GC, { red: '#4e5a74', redDk: '#36405a', redHi: '#64728e' });
+// 병사 그림을 그려 둘 작은 캔버스 (외곽선 · 연막 속 실루엣 · 돌진 일격 강조 고리를 이 그림에서 만든다). 기준점(발)은 (GOX, GOY)
 const GW = 300, GH = 196, GOX = 150, GOY = 176;
 let _gS = null, _gSx, _gO, _gOx;
-
-// p.kneel 0..1: 무릎 꿇기 (윗몸이 14px 내려가고 다리는 땅에 붙은 채 접힌다) · p.mech: 기계 보병 · p.headY: 고개를 떨군 정도
-function drawGuardPuppet(c, p) {
-  const col = (k) => (p.flash ? '#ffffff' : k);
-  const lx = (y) => Math.round(-p.lean * y);
-  const kn = p.kneel || 0, M = p.mech, C = p.rookie ? GC_ROOKIE : GC;
-  let oy = p.bob + Math.round(14 * kn);
-  const R = (k, x, y, w, h) => { c.fillStyle = col(k); c.fillRect(Math.round(x) + lx(y + h * 0.5), Math.round(y) + oy, w, h); };
-  const L = (k, x0, y0, x1, y1, w) => PX.line(c, x0 + lx(y0), y0 + oy, x1 + lx(y1), y1 + oy, col(k), w);
-  const T = (x, y) => [x + lx(y), y + oy];
-
-  const dir = [Math.cos(p.spearAng), Math.sin(p.spearAng)];
-  const g = p.grip;
-  const butt = [g[0] - dir[0] * (34 - p.slide), g[1] - dir[1] * (34 - p.slide)];
-  const tipB = [g[0] + dir[0] * (86 + p.slide), g[1] + dir[1] * (86 + p.slide)];
-  const tipE = [tipB[0] + dir[0] * 13, tipB[1] + dir[1] * 13];
-
-  // 기계 보병: 등에 멘 작은 보일러 (몸 뒤). 기동 표시등은 잠든 동안 주황으로 느리게 깜빡이고, 깨어나면 붉다
-  if (M) {
-    R(GC.ironDk, -20, -73, 10, 27);
-    R(GC.iron, -19, -72, 8, 25);
-    R(GC.ironHi, -19, -72, 2, 25);
-    R(GC.brass, -20, -67, 10, 2);
-    R(GC.brass, -20, -54, 10, 2);
-    R(GC.ironDk, -17, -80, 3, 8);
-    R(GC.brassHi, -18, -81, 5, 1);
-    R(p.pilot || GC.visor, -16, -61, 2, 2);
-  }
-  // 뒤팔 (생체 · 기계 보병은 놋쇠 팔)
-  L(M ? GC.brassDk : C.redDk, -7, -66, p.back[0], p.back[1], 5);
-  if (M) L(GC.brass, -7, -66, p.back[0], p.back[1], 3);
-  R(M ? GC.brassHi : GC.skin, p.back[0] - 1, p.back[1] - 1, 3, 3);
-
-  // 다리 (땅에 붙어 있으므로 무릎을 꿇어도 내려가지 않는다). 기계 보병은 정강이에 놋쇠 덧대
-  const upper = oy;
-  oy = p.bob;
-  const wrap = M ? GC.brass : GC.wrap, wrapDk = M ? GC.brassDk : GC.wrapDk;
-  if (kn <= 0) {
-    for (const front of [false, true]) {
-      const ph = p.legPh + (front ? 0 : Math.PI);
-      const off = Math.round(Math.sin(ph) * p.legAmp);
-      const lift = p.legAmp > 0 ? Math.round(Math.max(0, -Math.cos(ph)) * 3) : 0;
-      const bx = front ? 1 : -7;
-      R(front ? GC.pants : GC.pantsDk, bx + off, -24, 7, 20 - lift);
-      R(front ? wrap : wrapDk, bx + off, -14 - lift, 7, 6);
-      R(wrapDk, bx + off, -11 - lift, 7, 1);
-      R(GC.shoe, bx + off - 1, -4 - lift, 10, 4);
-    }
-  } else {
-    // 선 자세 ↔ 무릎 꿇은 자세 사이에서 엉덩이 · 무릎 · 발목을 옮긴다. 앞다리는 세우고, 뒷다리는 무릎과 정강이를 바닥에 댄다
-    for (const front of [false, true]) {
-      const cx = front ? 4 : -4, hip = [cx, -24 + 14 * kn];
-      const knee = front ? [cx + 10 * kn, -14 + 2 * kn] : [cx - kn, -14 + 11 * kn];
-      const ank = front ? [cx + 10 * kn, -4] : [cx - 13 * kn, -4 + kn];
-      L(front ? GC.pants : GC.pantsDk, hip[0], hip[1], knee[0], knee[1], 7);
-      L(front ? wrap : wrapDk, knee[0], knee[1], ank[0], ank[1], 6);
-      if (front || kn < 0.5) R(GC.shoe, ank[0] - 4, ank[1], 10, 4);
-      else R(GC.shoe, ank[0] - 5, ank[1] - 3, 4, 6);   // 뒷발은 발끝을 세운다
-    }
-  }
-  oy = upper;
-  // 치마폭 (무릎을 꿇으면 자락이 걷혀 꺾인 다리가 드러난다)
-  const sw = Math.round(Math.sin(p.legPh) * p.legAmp * 0.3), sk = Math.round(5 * kn);
-  R(C.redDk, -13, -46, 26, 24 - sk);
-  R(C.red, -12 + sw, -44, 24, 23 - sk);
-  R(C.redHi, 2 + sw, -44, 10, 22 - sk);
-  R(C.redDk, sw, -36, 1, 15 - sk);
-  R(GC.gold, -12 + sw, -22 - sk, 24, 1);
-  // 몸통
-  R(C.red, -11, -70, 22, 25);
-  R(C.redDk, -11, -70, 4, 25);
-  R(M ? GC.iron : GC.vest, -9, -68, 15, 21);
-  R(M ? GC.ironHi : GC.vestHi, -9, -68, 15, 1);
-  if (M) for (const [rx, ry] of [[-7, -65], [3, -65], [-7, -51], [3, -51]]) R(GC.brassHi, rx, ry, 1, 1);
-  R(GC.gold, 5, -68, 1, 21);
-  R(GC.white, 1, -71, 4, 3);
-  R(GC.brassDk, -6, -62, 7, 7);
-  R(GC.brass, -5, -61, 5, 5);
-  R(GC.belt, -12, -47, 24, 3);
-  R(GC.gold, 3, -47, 3, 3);
-  // 머리 (기계 보병은 놋쇠 얼굴판에 가로로 난 눈구멍)
-  const hx = p.headX, hy = p.headY || 0;
-  if (M) {
-    R(GC.ironDk, -2, -73, 5, 3);
-    R(GC.iron, -4 + hx, -83 + hy, 9, 11);
-    R(GC.brassDk, -1 + hx, -81 + hy, 6, 8);
-    R(GC.brass, hx, -80 + hy, 5, 6);
-    R(p.eyeRed ? GC.visor : GC.visorDim, hx, -79 + hy, 6, 2);
-    R(GC.brassHi, 1 + hx, -75 + hy, 1, 1);
-  } else {
-    R(GC.skinSh, -2, -73, 5, 3);
-    R(GC.skinSh, -4 + hx, -83 + hy, 9, 11);
-    R(GC.skin, -2 + hx, -77 + hy, 7, 5);
-    R(p.eyeRed ? GC.eyeRed : GC.eye, 2 + hx, -79 + hy, 2, 1);
-  }
-  if (p.rookie) {
-    // 신병: 전립 · 깃털 없이 무명 두건을 동여맸다 (뒤통수로 매듭 꼬리가 늘어진다)
-    R(GC.clothDk, -5 + hx, -87 + hy, 11, 7);
-    R(GC.cloth, -4 + hx, -88 + hy, 9, 6);
-    R(GC.clothHi, -3 + hx, -88 + hy, 5, 1);
-    R(GC.clothDk, -5 + hx, -83 + hy, 11, 2);
-    R(GC.clothDk, -9 + hx, -84 + hy, 4, 3);
-    R(GC.cloth, -10 + hx, -82 + hy, 3, 5);
-  } else {
-    R(GC.hat, -3 + hx, -73 + hy, 8, 1);
-    // 전립
-    R(GC.hat, -17 + hx, -87 + hy, 34, 3);
-    R(GC.hatHi, -15 + hx, -87 + hy, 30, 1);
-    R(GC.hat, -6 + hx, -96 + hy, 12, 9);
-    R(GC.hatHi, -5 + hx, -95 + hy, 3, 6);
-    R(GC.gold, -6 + hx, -89 + hy, 12, 2);
-    R(GC.plume, -1 + hx, -103 + hy, 3, 7);
-    R(GC.plumeHi, hx, -103 + hy, 1, 4);
-    R(GC.gold, -1 + hx, -97 + hy, 3, 1);
-  }
-  // 창 (낫을 막아 낸 순간 창대가 하얗게 번쩍인다)
-  L(p.shaftFlash ? '#ffffff' : GC.shaft, butt[0], butt[1], tipB[0], tipB[1], 2);
-  const pxv = -dir[1], pyv = dir[0];
-  PX.poly(c, [
-    T(tipB[0] + pxv * 3, tipB[1] + pyv * 3), T(tipE[0], tipE[1]),
-    T(tipB[0] - pxv * 3, tipB[1] - pyv * 3), T(tipB[0] - dir[0] * 2, tipB[1] - dir[1] * 2),
-  ], col(p.tipFlash ? '#ffffff' : GC.steel));
-  L(GC.steelDk, tipB[0], tipB[1], tipE[0] - dir[0] * 4, tipE[1] - dir[1] * 4, 1);
-  R(GC.tassel, tipB[0] - dir[0] * 3 - 1, tipB[1] - dir[1] * 3, 3, 5);
-  // 앞팔 (증기 의수)
-  const sh = [7, -66];
-  const el = [(sh[0] + g[0]) / 2 - 1, (sh[1] + g[1]) / 2 + 5];
-  L(GC.brassDk, sh[0], sh[1], el[0], el[1], 5);
-  L(GC.brass, sh[0], sh[1], el[0], el[1], 3);
-  L(GC.brassDk, el[0], el[1], g[0], g[1], 5);
-  L(GC.brass, el[0], el[1], g[0], g[1], 3);
-  R(GC.brass, sh[0] - 4, sh[1] - 1, 9, 5);
-  R(GC.brassHi, sh[0] - 3, sh[1] - 2, 7, 2);
-  R(p.glow > 0.5 ? GC.joint : GC.jointDim, el[0] - 1, el[1] - 1, 3, 3);
-  R(GC.brassDk, g[0] - 2, g[1] - 2, 4, 4);
-  return { el: T(el[0], el[1]), eye: T(3 + hx, -78 + hy) };   // 팔꿈치 관절 · 눈 (불빛 자리)
-}
 
 class Guard {
   constructor(spawn) {
@@ -172,7 +25,7 @@ class Guard {
     const s = this.spawn;
     Object.assign(this, {
       x: s.x, y: s.y, vx: 0, vy: 0, hw: 13, h: 92,
-      facing: s.facing || 1, onGround: true, plat: null, dropT: 0, hitWall: 0,
+      facing: s.facing || 1, onGround: true, plat: null, dropT: 0, hitWall: 0, wallT: 0, wallDir: 0,
       hp: CFG.ENEMY_HP, maxHp: CFG.ENEMY_HP, hpShown: CFG.ENEMY_HP, dead: false, deadT: 0, removed: false, killedBy: null,
       state: 'patrol', alert: 0, lastSeen: null, lostT: 0, searchT: 0, callT: 0,
       patrol: s.patrol.slice(), waitT: U.rand(0.4, 1.4), lookT: 1,
@@ -186,7 +39,13 @@ class Guard {
       openT: 0,                   // 방어가 풀린 남은 시간 (낫이 들어간 직후 · 방어가 깨진 뒤)
       blockT: 0, breakT: 0,       // 낫을 막아 낸 자세 · 방어가 깨져 휘청이는 자세 (그리기용)
       shoutT: -1,                 // 경보를 외친 시간 (-1 = 외치지 않음) — game.js updateAlarm이 잰다
+      leapCD: U.rand(1.5, 4), leapRoll: 0,   // 도약 찌르기 재사용 대기 · 다음에 도약을 따져 볼 때까지
+      tipPos: null,               // 창끝 (예비동작 반짝임 자리)
     });
+    // 그림: 같은 시트를 색만 바꾼 세 벌 중 하나 (ASSETS.enemy)
+    if (!this.spr) this.spr = new SpriteAnimator(null, ENEMY_SPRITE);
+    this.spr.image = ASSETS.enemy[this.mech ? 'mech' : this.rookie ? 'rookie' : 'base'];
+    this.spr.play(this.dormant ? 'kneel' : 'idle', true);
   }
 
   // 정면 방어가 서 있는가 (방향은 보지 않는다 — 그리기 · guarding이 함께 쓴다)
@@ -307,13 +166,14 @@ class Guard {
       this.vx = U.approach(this.vx, 0, 500 * dt);
       this.vy = Math.min(this.vy + CFG.GRAVITY * dt, CFG.MAX_FALL);
       G.level.moveBody(this, dt);
+      this.updateSprite(dt);
       if (this.deadT > 2.0) this.removed = true;
       return;
     }
     // 잠든 기계 보병은 깨울 때까지 움직이지 않는다 · 컷신 동안 다른 병사는 제자리에 멈춰 선다 (경계 표시만 움직인다)
-    if (this.dormant) { this.updateDormant(dt, G); return; }
-    if (G.mode && G.mode.cine) { this.holdStill(dt, G); return; }
-    for (const k of ['stagger', 'atkCD', 'iconPop', 'combatIconT', 'fireTick', 'openT', 'blockT', 'breakT']) if (this[k] > 0) this[k] -= dt;
+    if (this.dormant) { this.updateDormant(dt, G); this.updateSprite(dt); return; }
+    if (G.mode && G.mode.cine) { this.holdStill(dt, G); this.updateSprite(dt); return; }
+    for (const k of ['stagger', 'atkCD', 'iconPop', 'combatIconT', 'fireTick', 'openT', 'blockT', 'breakT', 'leapCD', 'leapRoll']) if (this[k] > 0) this[k] -= dt;
     if (this.callT > 0) {
       this.callT -= dt;
       if (this.callT <= 0 && !this.confused) this.setState('combat', G);
@@ -399,14 +259,17 @@ class Guard {
       this.facing = dx >= 0 ? 1 : -1;
       const sameLevel = Math.abs(P.y - this.y) < 50;
       if (sees && sameLevel && adx < CFG.ENEMY_ATTACK_RANGE && this.atkCD <= 0 && G.attackers() < CFG.ENEMY_MAX_ATTACKERS && !P.dead) this.startAttack();
+      else if (sees && this.leapReady(P, G)) this.startLeap(P, G);
       else if (adx > 72 && !this.allyAhead(G)) { move = this.facing; speed = CFG.ENEMY_CHASE; }
       else if (adx < 50 && sameLevel) { move = -this.facing; speed = 70; }
     }
 
     // 맵 6 지붕: 디딜 곳이 끊긴 지붕 끝에서는 멈춰 선다 (순찰 중이면 돌아선다). 낫에 밀려 떨어지는 건 막지 않는다
     // 세로로 긴 맵 (맵 1~3): 층 끝에서도 멈춰 선다 — 다만 교전 중 연호가 아래층에 있으면 뛰어내려 쫓는다
+    // 끓는 연못 · 불씨 도랑 위 끝에서는 늘 멈춰 선다 — 일부러 뛰어내리지 않는다 (낫에 밀려 빠지는 건 Level.updateHotFloors)
     const ledge = G.level.edgeStop || (G.level.tall && !(this.state === 'combat' && P.y > this.y + 40));
-    if (move && ledge && this.onGround && !G.level.supported(this.x + move * (this.hw + 6), this.y)) {
+    const nx = this.x + move * (this.hw + 6);
+    if (move && this.onGround && !G.level.supported(nx, this.y) && (ledge || G.level.hotBelow(nx, this.y))) {
       move = 0;
       if (this.state === 'patrol' && this.waitT <= 0) { this.facing *= -1; this.waitT = U.rand(0.6, 1.4); }
     }
@@ -415,11 +278,34 @@ class Guard {
       const s = G.level.stepAt(this, move, CFG.ENEMY_STEP);
       if (s) { this.vy = -Math.sqrt(2 * CFG.GRAVITY * (this.y - s.top + 16)); this.onGround = false; }
     }
-    if (this.stagger > 0 || this.atk) this.vx = U.approach(this.vx, 0, 700 * dt);
+    // 교전 중 넘지 못할 벽에 막혔으면 벽에 대고 걷지 않고 선다 (벽 속으로 파고드는 것처럼 보이지 않게). 잠시 뒤 다시 밀어 보며
+    // 낮은 기단이면 위에서처럼 뛰어오른다. 연호가 반대쪽으로 가면 바로 따라 돈다
+    if (move && this.onGround && this.hitWall === move && this.state === 'combat') { this.wallT = 0.6; this.wallDir = move; }
+    if (this.wallT > 0) { this.wallT -= dt; if (move === this.wallDir) move = 0; }
+    // 증기 승강판 굴: 판이 다가오는 동안에는 굴에 들어서지 않고, 걸쳐 서 있었다면 가까운 쪽으로 비켜선다 (지나가는 판이 몸을 가르지 않게)
+    if (this.onGround && !this.atk && this.stagger <= 0 && G.level.lifts.length) {
+      const L = G.level, l = L.liftCrossing(this.x, this.y, this.hw, this.h);
+      if (l) {
+        const ok = (x) => L.fits(x, this.y, this.hw, this.h) && L.supported(x, this.y);
+        const out = [l.x1 - this.hw - 2, l.x2 + this.hw + 2].filter(ok).sort((a, b) => Math.abs(a - this.x) - Math.abs(b - this.x))[0];
+        if (out != null) { move = Math.sign(out - this.x); speed = CFG.ENEMY_CHASE; if (this.state === 'patrol') this.facing = move; }
+      } else if (move && L.liftCrossing(this.x + move * 6, this.y, this.hw, this.h)) {
+        move = 0;
+        if (this.state === 'patrol' && this.waitT <= 0) { this.facing *= -1; this.waitT = U.rand(0.6, 1.4); }
+      } else if (!move && this.plat && this.plat.kind === 'lift' && this.plat.moving) {
+        // 판에 실려 오르내리는 동안 가만히 서 있으면 판 한가운데 쪽으로 붙는다 — 판 끝에 걸친 몸을 굴 옆 마루 끝이 가르지 않게
+        const p = this.plat, c = U.clamp(this.x, p.x1 + this.hw + 1, p.x2 - this.hw - 1);
+        if (Math.abs(c - this.x) > 1) { move = Math.sign(c - this.x); speed = CFG.ENEMY_WALK; }
+      }
+    }
+    const flying = this.atk && this.atk.kind === 'leap' && this.atk.phase === 'air';   // 도약 중에는 뛰어오른 빠르기 그대로
+    if (flying) { /* 포물선 */ }
+    else if (this.stagger > 0 || this.atk) this.vx = U.approach(this.vx, 0, 700 * dt);
     else this.vx = U.approach(this.vx, move * speed, 900 * dt);
     this.vy = Math.min(this.vy + CFG.GRAVITY * dt, CFG.MAX_FALL);
     G.level.moveBody(this, dt);
     if (this.onGround && Math.abs(this.vx) > 10) this.walk += dt * Math.abs(this.vx) * 0.09;
+    this.updateSprite(dt);
   }
 
   // 잠든 기계 보병 — wake()로 깨우면 CFG.MECH_WAKE_TIME 동안 김을 뿜고 일어서서 창을 겨눈 뒤, 경보 상태로 순찰을 시작한다
@@ -486,6 +372,7 @@ class Guard {
   updateAttack(dt, G) {
     const a = this.atk;
     a.t += dt;
+    if (a.kind === 'leap') { this.updateLeap(dt, G); return; }
     if (a.phase === 'windup') {
       if (a.t >= CFG.ENEMY_WINDUP) { a.phase = 'thrust'; a.t = 0; this.vx = this.facing * 160; SFX.from(this.x, this.y - 60).thrust(); }
     } else if (a.phase === 'thrust') {
@@ -501,6 +388,77 @@ class Guard {
     }
   }
 
+  // ── 도약 찌르기 (CFG.LEAP_*) ─────────────────────────────
+  // 따져 볼 때가 됐고(LEAP_CHANCE를 0.5초마다) 뛸 수 있으면 true
+  leapReady(P, G) {
+    if (this.rookie || this.mech || this.leapCD > 0 || this.atkCD > 0 || !this.onGround || this.leapRoll > 0) return false;
+    this.leapRoll = 0.5;
+    if (!U.chance(CFG.LEAP_CHANCE) || G.attackers() >= CFG.ENEMY_MAX_ATTACKERS) return false;
+    return !!this.leapTarget(P, G);
+  }
+  // 내려설 자리: 연호 바로 앞. 거리 LEAP_MIN~MAX · 높이 차(위로 LEAP_UP, 아래로 LEAP_DOWN) 안이고, 이 병사의 구역 안이며,
+  // 몸이 들어가고 딛을 곳이 있고(끓는 바닥은 아니고), 포물선 길이 덩어리에 걸리지 않으면 { x, y, T, vx, vy }
+  leapTarget(P, G) {
+    if (P.dead || !P.onGround) return null;
+    const dx = P.x - this.x, adx = Math.abs(dx), dy = P.y - this.y;
+    if (adx < CFG.LEAP_MIN || adx > CFG.LEAP_MAX || dy < -CFG.LEAP_UP || dy > CFG.LEAP_DOWN) return null;
+    const L = G.level, [lo, hi] = L.arena(this.x), x = P.x - Math.sign(dx) * 18, y = P.y;
+    if (x - this.hw < lo || x + this.hw > hi || !L.fits(x, y, this.hw, this.h) || !L.supported(x, y) || L.hotBelow(x, y - 2)) return null;
+    // 승강판이 오르내리는 굴 안에는 내려서지 않는다 (판이 몸을 가르는 것처럼 보인다)
+    const hw = this.hw, h = this.h;
+    if (L.lifts.some((l) => x + hw > l.x1 && x - hw < l.x2 && y >= l.top - 2 && y <= l.bottom + 2)) return null;
+    // 위로 뛸수록 오래 떠 있다 — 꼭대기가 내려설 마루보다 넉넉히 높도록
+    const T = CFG.LEAP_AIR + 0.15 * Math.max(0, -dy) / 150, g = CFG.GRAVITY;
+    const vx = (x - this.x) / T, vy = (y - this.y - 0.5 * g * T * T) / T;
+    // 길: 담장에 걸리지 않고, 내려설 마루 말고 다른 마루(아래서 뚫고 오르는 발판)가 몸을 가로지르지 않는다
+    const cuts = (px, py) => L.platforms.some((p) => !p.gone && p.y !== y && px + hw > p.x1 && px - hw < p.x2 && p.y > py - h + 2 && p.y < py - 2);
+    for (let i = 1; i < 10; i++) {
+      const t = (T * i) / 10, px = this.x + vx * t, py = this.y + vy * t + 0.5 * g * t * t;
+      if (!L.fits(px, py, hw, h) || cuts(px, py)) return null;
+    }
+    return { x, y, T, vx, vy };
+  }
+  startLeap(P, G) {
+    const tg = this.leapTarget(P, G);
+    if (!tg) return;
+    this.facing = Math.sign(tg.x - this.x) || this.facing;
+    this.atk = { kind: 'leap', phase: 'windup', t: 0, hit: false, tg };
+    this.vx = 0;
+    this.leapCD = U.rand(CFG.LEAP_CD[0], CFG.LEAP_CD[1]);   // 맞아서 끊겨도 바로 다시 뛰지 않게 (끝나면 다시 잰다)
+    SFX.from(this.x, this.y - 60).windup();
+  }
+  // 웅크려 예고(windup) → 포물선(air) → 내려서며 내리찍기(land, 양옆 LEAP_RADIUS) → 창을 거둔다(recover)
+  updateLeap(dt, G) {
+    const a = this.atk, P = G.player;
+    if (a.phase === 'windup') {
+      this.vx = 0;
+      if (a.t >= CFG.LEAP_WINDUP) {
+        const tg = this.leapTarget(P, G) || a.tg;   // 그새 연호가 움직였으면 지금 자리로, 닿지 않으면 처음 겨눈 자리로
+        this.facing = Math.sign(tg.x - this.x) || this.facing;
+        Object.assign(a, { phase: 'air', t: 0, tg });
+        this.vx = tg.vx; this.vy = tg.vy; this.onGround = false;
+        G.fx.dust(this.x, this.y, 5, -this.facing);
+        SFX.from(this.x, this.y - 60).thrust();
+      }
+    } else if (a.phase === 'air') {
+      if (this.onGround && a.t > 0.06) {
+        a.phase = 'land'; a.t = 0; this.vx = 0;
+        const hb = { x: this.x - CFG.LEAP_RADIUS, y: this.y - 46, w: CFG.LEAP_RADIUS * 2, h: 46 };
+        if (!P.dead && U.overlap(hb, P.hurtbox())) { a.hit = true; P.takeDamage(CFG.LEAP_DAMAGE, this.x, G, 'hit', this); }
+        G.fx.dust(this.x - 16, this.y, 7, -1); G.fx.dust(this.x + 16, this.y, 7, 1);
+        G.fx.ring(this.x, this.y - 4, 10, CFG.LEAP_RADIUS + 14, 0.28, '#e8dcc8', 2);
+        G.addShake(0.16);
+        SFX.from(this.x, this.y).mechStep();
+      } else if (a.t > 2.5) { this.atk = null; this.leapCD = CFG.LEAP_CD[0]; }   // 어딘가에 걸려 내려서지 못했다
+    } else if (a.phase === 'land') {
+      if (a.t >= 0.14) { a.phase = 'recover'; a.t = 0; }
+    } else if (a.t >= CFG.LEAP_RECOVER) {
+      this.atk = null;
+      this.atkCD = U.rand(0.6, 1.0);
+      this.leapCD = U.rand(CFG.LEAP_CD[0], CFG.LEAP_CD[1]);
+    }
+  }
+
   // 낫 피격
   takeHit(dmg, dir, A, execute, G) {
     this.flashT = 0.1;
@@ -508,7 +466,9 @@ class Guard {
     if (this.dead) { this.vx = dir * (A.knock + 140); this.vy = -280; return; }
     this.stagger = Math.max(this.stagger, A.finisher ? 0.5 : 0.26);
     this.openT = Math.max(this.openT, CFG.GUARD_OPEN_TIME);   // 낫이 들어갔다 — 이어지는 연격은 막지 못한다
-    if (this.atk && (A.finisher || this.atk.phase === 'windup')) this.atk = null;
+    // 찌르기는 예비동작 중이거나 3타에 끊기고, 도약 찌르기는 어느 때든 맞으면 끊긴다
+    if (this.atk && (A.finisher || this.atk.phase === 'windup' || this.atk.kind === 'leap')) this.atk = null;
+    this.spr.play('hit', true);
     this.vx = dir * A.knock;
     if (A.finisher) this.vy = -250;
     this.facing = -dir;
@@ -539,6 +499,7 @@ class Guard {
 
   die(G, kind) {
     this.dead = true; this.deadT = 0; this.hp = 0; this.atk = null; this.killedBy = kind;
+    this.spr.play('death', true);
     SFX.from(this.x, this.y - 60).enemyDie(this.mech ? 'metal' : 'flesh');
     const j = this.jointPos || { x: this.x, y: this.y - 60 };
     G.fx.steam(j.x, j.y, 10, { c: '#e0d4e0', a: 0.6, smin: 40, smax: 120, r1: 12 });
@@ -546,82 +507,48 @@ class Guard {
     G.onEnemyKilled(this, kind);
   }
 
-  pose() {
-    const p = {
-      lean: 0, bob: 0, legPh: this.walk, legAmp: 0, grip: [9, -50], back: [-6, -46], spearAng: -1.38, slide: 0,
-      headX: 0, eyeRed: this.state === 'combat', flash: this.flashT > 0, glow: 0.6 + 0.4 * Math.sin(this.anim * 6), tipFlash: false,
-      rookie: this.rookie, shaftFlash: false,
-    };
-    if (Math.abs(this.vx) > 12 && this.onGround && !this.dead) { p.legAmp = 5; p.bob = -Math.round(Math.abs(Math.sin(this.walk))); }
-    if (this.state === 'combat' && !this.confused && this.burnT <= 0) { p.grip = [12, -52]; p.back = [-2, -49]; p.spearAng = -0.14; p.lean = 0.04; }
-    // 정면 방어: 두 손으로 창대를 비스듬히 세워 몸 앞을 가린다 (신병은 창끝을 내민 채 그대로)
-    if (this.guardUp() && !this.atk) {
-      p.grip = [11, -57]; p.back = [3, -64]; p.spearAng = -0.66; p.lean = -0.02;
-      if (this.blockT > 0) { p.lean = -0.08; p.grip = [9, -58]; p.shaftFlash = this.blockT > 0.08; p.tipFlash = true; }
+  // 게임 상태 → 애니메이션 이름 (fps를 함께 주면 그 빠르기로 — 걸음은 이동 속도에 맞춘다)
+  spriteName() {
+    if (this.dead) return ['death'];
+    if (this.dormant) return [this.wakeT !== null && this.wakeT >= 0.5 ? 'stand' : 'kneel'];
+    const a = this.atk;
+    if (a && a.kind === 'leap') {
+      if (a.phase === 'windup') return ['crouch'];
+      if (a.phase === 'air') return [this.vy < 0 ? 'rise' : 'fall'];
+      return [a.phase === 'land' ? 'slam' : 'recover', 1 / CFG.LEAP_RECOVER * 3];
     }
-    if (this.mech) {
-      // 깨어난 기계 보병: 붉은 눈구멍, 순찰·수색 중에도 창을 비스듬히 겨눈다
-      Object.assign(p, { mech: true, eyeRed: true, pilot: GC.visor });
-      if (this.state !== 'combat' && !this.atk && !this.confused && this.burnT <= 0) { p.grip = [11, -52]; p.back = [-3, -50]; p.spearAng = -0.75; }
-    }
-    if (this.atk) {
-      const a = this.atk;
-      if (a.phase === 'windup') {
-        const w = U.clamp(a.t / CFG.ENEMY_WINDUP, 0, 1);
-        p.grip = [12 - 12 * w, -52]; p.back = [-4 - 4 * w, -50]; p.lean = -0.09 * w; p.spearAng = -0.08;
-        p.tipFlash = a.t < 0.1 || (a.t > 0.25 && a.t < 0.3);
-      } else if (a.phase === 'thrust') {
-        p.grip = [30, -53]; p.back = [14, -52]; p.slide = 22; p.lean = 0.16; p.spearAng = -0.02;
-      } else {
-        const w = U.clamp(a.t / CFG.ENEMY_RECOVER, 0, 1);
-        p.grip = [U.lerp(30, 12, w), -52]; p.back = [U.lerp(14, -2, w), -49]; p.slide = 22 * (1 - w); p.lean = U.lerp(0.16, 0.04, w); p.spearAng = -0.1;
-      }
-    }
-    if (this.confused && this.burnT <= 0) {
-      p.grip = [8, -44]; p.back = [-1, -74]; p.spearAng = 0.6;
-      p.headX = Math.round(Math.sin(this.anim * 5) * 1.5); p.lean = 0.05 + Math.sin(this.anim * 3) * 0.04; p.eyeRed = false;
-    }
-    if (this.burnT > 0) {
-      p.grip = [6, -66]; p.back = [-6, -76]; p.spearAng = -1.0 + Math.sin(this.anim * 14) * 0.5; p.lean = Math.sin(this.anim * 9) * 0.08;
-    }
-    if (this.stagger > 0 && !this.dead) { p.lean = -0.16; p.spearAng = -0.6; p.grip = [6, -54]; }
-    if (this.blockT > 0 && this.atk && !this.dead) { p.shaftFlash = this.blockT > 0.08; p.tipFlash = true; }   // 예비동작 중에 막아 냈다
-    if (this.breakT > 0 && !this.dead) {
-      // 방어가 깨졌다: 창이 위로 젖혀지고 두 팔이 벌어진 채 비틀거린다
-      const w = Math.sin(this.anim * 10);
-      p.lean = -0.18 + w * 0.03; p.spearAng = -1.3; p.grip = [4, -60]; p.back = [-8, -54]; p.headX = Math.round(w * 1.5); p.eyeRed = false;
-    }
-    if (this.dead) { p.lean = -0.1; p.spearAng = -0.9; p.eyeRed = false; p.glow = 0; p.flash = this.deadT < 0.08; }
-    if (this.dormant) {
-      // 잠든 기계 보병: 한쪽 무릎을 꿇고 고개를 떨군 채 창을 세워 짚고 있다. 깨어나면(wakeT 0 → MECH_WAKE_TIME)
-      // 관절 불빛이 깜빡이다 켜지고(0~0.36) · 눈구멍이 켜지고(0.26~) · 고개를 들며 일어서고(0.3~0.85) · 창을 겨눈다(0.8~1.12)
-      const w = this.wakeT === null ? -1 : this.wakeT;
-      const kn = 1 - U.easeOutCubic(U.clamp((w - 0.3) / 0.55, 0, 1));
-      const sl = 1 - U.smooth01(U.clamp((w - 0.22) / 0.5, 0, 1));
-      const sw = U.clamp((w - 0.8) / 0.32, 0, 1), e = U.easeOutBack(sw);
-      Object.assign(p, {
-        kneel: kn, lean: 0.1 * sl, headX: Math.round(2 * sl), headY: Math.round(3 * sl), legAmp: 0, bob: 0,
-        spearAng: U.lerp(-Math.PI / 2, -0.75, e), grip: [U.lerp(10, 11, sw), U.lerp(-50, -52, sw)], back: [U.lerp(-4, -3, sw), U.lerp(-46, -50, sw)],
-        eyeRed: w >= 0.42 || (w >= 0.26 && Math.sin(this.anim * 70) > 0),
-        glow: w < 0 ? 0 : w < 0.36 ? (Math.sin(this.anim * 55) > 0.2 ? 1 : 0) : p.glow,
-        pilot: w >= 0 ? GC.visor : Math.sin(this.anim * 2.4) > 0.55 ? GC.pilot : GC.visorDim,
-      });
-    }
-    return p;
+    if (a) return [a.phase, a.phase === 'windup' ? 2 / CFG.ENEMY_WINDUP : a.phase === 'thrust' ? 3 / CFG.ENEMY_THRUST : 3 / CFG.ENEMY_RECOVER];
+    if (!this.onGround) return [this.vy < 0 ? 'rise' : 'fall'];
+    if (this.stagger > 0 || this.breakT > 0) return ['hit'];
+    const v = Math.abs(this.vx), moving = v > 12;
+    if (this.burnT > 0) return moving ? ['chase', 16] : ['hit'];
+    if (this.state === 'combat' && !this.confused) return moving ? ['chase', U.clamp(v * 0.09, 8, 16)] : ['ready'];
+    return moving ? ['walk', U.clamp(v * 0.15, 5, 14)] : ['idle'];
+  }
+  updateSprite(dt) {
+    const [name, fps] = this.spriteName(), A = this.spr;
+    A.play(name);
+    if (fps) A.fps = fps;
+    A.update(dt);
   }
 
   // silhouette: 연막 속 적을 어두운 실루엣으로만 비춘다 (가독성 규칙)
   // ring: { c, w, a } 이면 몸 둘레 색 외곽선만 그린다 (돌진 일격 대상 강조 — game.js)
   render(ctx, alpha = 1, silhouette = false, ring = null) {
     if (!_gS) { [_gS, _gSx] = U.makeCanvas(GW, GH); [_gO, _gOx] = U.makeCanvas(GW, GH); }
-    const S = _gSx, O = _gOx;
+    const S = _gSx, O = _gOx, A = this.spr, f = A.fr;
     S.clearRect(0, 0, GW, GH);
-    S.save();
-    S.translate(GOX, GOY);
-    S.scale(this.facing, 1);
-    if (this.dead) S.rotate(-U.easeOutCubic(Math.min(1, this.deadT / 0.4)) * 1.45);
-    const o = drawGuardPuppet(S, this.pose());
-    S.restore();
+    A.draw(S, GOX, GOY, this.facing);
+    // 번쩍임: 맞은 순간 · 쓰러지는 순간 하얗게, 낫을 막아 낸 순간 옅게
+    const flash = this.flashT > 0 || (this.dead && this.deadT < 0.08) ? 1 : this.blockT > 0.08 && !this.dead ? 0.45 : 0;
+    if (flash && !ring && !silhouette) {
+      S.globalCompositeOperation = 'source-atop';
+      S.globalAlpha = flash;
+      S.fillStyle = '#ffffff';
+      S.fillRect(0, 0, GW, GH);
+      S.globalAlpha = 1;
+      S.globalCompositeOperation = 'source-over';
+    }
     if (ring) { U.drawRing(ctx, _gS, Math.round(this.x) - GOX, Math.round(this.y) - GOY, ring.c, ring.w, ring.a); return; }
     // 1px 외곽선 (실루엣 모드에선 단색 실루엣)
     O.clearRect(0, 0, GW, GH);
@@ -645,15 +572,18 @@ class Guard {
     ctx.drawImage(_gS, X, Y);
     ctx.globalAlpha = 1;
     if (!this.dead) {
-      this.jointPos = { x: this.x + this.facing * o.el[0], y: this.y + o.el[1] };
-      this.eyePos = { x: this.x + this.facing * o.eye[0], y: this.y + o.eye[1] };
+      // 불빛 자리: 등에 멘 보일러(관절 불빛 · 쓰러질 때 김) · 눈 · 창끝 (프레임 표의 점)
+      const W = (p) => (p ? A.toWorld(p, this.x, this.y, this.facing) : null);
+      this.jointPos = W(f.pack) || { x: this.x - this.facing * 14, y: this.y - 70 };
+      this.eyePos = W(f.eye) || { x: this.x + this.facing * 6, y: this.y - 92 };
+      this.tipPos = W(f.tip);
     }
   }
 
   // 머리 위: 체력바 (CUT 08) + 경계 표시 (U-06)
   renderOverlay(ctx, t) {
     if (this.dead) return;
-    const x = Math.round(this.x), top = Math.round(this.y) - 112;
+    const x = Math.round(this.x), top = Math.round(this.y) - 124;
     if (this.hp < this.maxHp || this.hpBarT > 0) {
       const w = 26, fx = x - 13, fy = top + 2;
       PX.rect(ctx, fx - 1, fy - 1, w + 2, 5, '#0c0710');
@@ -710,15 +640,16 @@ class Guard {
     const on = !this.dormant ? 1 : w < 0 ? 0 : w < 0.36 ? (Math.sin(this.anim * 55) > 0.2 ? 1 : 0) : 1;
     if (on <= 0) return;
     const j = this.jointPos;
-    ctx.globalAlpha = 0.35 + 0.25 * Math.sin(this.anim * 6);
+    ctx.globalAlpha = 0.25 + 0.2 * Math.sin(this.anim * 6);
     ctx.drawImage(ASSETS.glow.red, j.x - 12, j.y - 12, 24, 24);
     if (this.mech && this.eyePos && (!this.dormant || w >= 0.42)) {   // 눈구멍 불빛
       ctx.globalAlpha = 0.6;
       ctx.drawImage(ASSETS.glow.red, this.eyePos.x - 11, this.eyePos.y - 11, 22, 22);
     }
     if (this.atk && this.atk.phase === 'windup' && this.atk.t < 0.12) {
+      const t = this.tipPos || { x: this.x + this.facing * 60, y: this.y - 60 };
       ctx.globalAlpha = 0.7;
-      ctx.drawImage(ASSETS.glow.white, this.x + this.facing * 90 - 16, this.y - 70, 32, 32);
+      ctx.drawImage(ASSETS.glow.white, t.x - 16, t.y - 16, 32, 32);
     }
     if (this.burnT > 0) {
       ctx.globalAlpha = 0.45;
@@ -727,7 +658,16 @@ class Guard {
     ctx.globalAlpha = 1;
   }
 
-  static separate(list, dt) {
+  // 붙어 선 병사끼리 조금씩 벌린다. 벌린 자리가 벽 · 관문 · 돌기둥에 걸리면 그 병사는 밀지 않는다 (L이 있을 때) —
+  // 무리가 벽에 몰리면 한 명이 벽 속으로 밀려 들어가 박히거나, 얇은 관문을 넘어가 버리던 것을 막는다
+  static separate(list, dt, L) {
+    // 벽 속 · 디딜 곳 없는 허공(끓는 연못 위 등) · 승강판이 지나갈 길로는 밀어내지 않는다
+    //  (승강판 길에서 비켜서는 병사를 먼저 비켜선 병사가 도로 밀어 넣으면 둘이 맞비겨 빠져나오지 못한다)
+    const nudge = (e, x) => {
+      if (L && !(L.fits(x, e.y, e.hw, e.h) && (!e.onGround || L.supported(x, e.y)))) return;
+      if (L && e.onGround && L.lifts.length && L.liftCrossing(x, e.y, e.hw, e.h)) return;
+      e.x = x;
+    };
     for (let i = 0; i < list.length; i++) {
       const a = list[i];
       if (a.dead || a.dormant || a.flyer) continue;   // 하늘을 나는 매는 js/flyer.js가 따로 벌린다
@@ -737,7 +677,7 @@ class Guard {
         const dx = b.x - a.x;
         if (Math.abs(dx) > 30 || Math.abs(a.y - b.y) > 20) continue;
         const push = (30 - Math.abs(dx)) * 9 * dt * (dx >= 0 ? 1 : -1);
-        a.x -= push; b.x += push;
+        nudge(a, a.x - push); nudge(b, b.x + push);
       }
     }
   }

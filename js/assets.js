@@ -2,12 +2,14 @@
 const ASSETS = {
   img: {},
   sheet: null,     // 연호 스프라이트 시트 (asset/player_sheet.png)
+  enemy: {},       // 병사 시트를 색 변형별로 자른 세 장 { base, rookie, mech } (asset/enemy_sheet.png — 위아래로 쌓여 있다)
   tint: {},        // 같은 시트를 한 색으로 칠한 사본 — 같은 소스 사각형으로 플래시·잔상을 그린다
   glow: {},
 
   load() {
     const list = {
       sheet: PLAYER_SPRITE.src,
+      enemySheet: ENEMY_SPRITE.src,
       uiBase: 'asset/ui_slices/ui_base_bars.png',   // HP · 증기 줄만 (모드 박스 줄을 지운 판 — tools/slice_ui.py)
       hpFill: 'asset/ui_slices/hp_fill.png',
       hpLag: 'asset/ui_slices/hp_fill_lag.png',
@@ -44,6 +46,13 @@ const ASSETS = {
     this.tint.red = this.silhouette(s, '#e0304a');
     this.tint.cream = this.silhouette(s, '#f3e2cc');
     this.tint.shade = this.silhouette(s, '#0a0610');   // 스테이지 문 안 어둠 속 실루엣 (js/flow.js)
+    // 병사: 변형마다 한 블록씩 잘라 둔다 — 프레임 표의 사각형을 그대로 쓸 수 있게
+    const es = this.img.enemySheet, H = ENEMY_FRAMES.block;
+    for (const [k, y] of Object.entries(ENEMY_FRAMES.variants)) {
+      const [c, x] = U.makeCanvas(es.width, H);
+      x.drawImage(es, 0, y, es.width, H, 0, 0, es.width, H);
+      this.enemy[k] = c;
+    }
     this.glow.orange = U.glowSprite('255,150,60');
     this.glow.red = U.glowSprite('255,40,60');
     this.glow.white = U.glowSprite('255,235,220');
