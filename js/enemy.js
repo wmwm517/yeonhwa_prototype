@@ -8,6 +8,7 @@
 //  신병(rookie): 잿빛 푸른 군복 — 막지 못하고 경보도 외치지 않고 도약하지 않는다 (맵 1 초반)
 // 경보: 교전에 들어간 병사가 징을 울리며 외친다 (shoutT — game.js updateAlarm) → 다 외치면 증원
 // 도약 찌르기: 교전 중 연호가 조금 떨어져 있거나 반 층 위에 서 있으면 웅크려 예고하고 뛰어올라 내려서며 창을 내리찍는다 (CFG.LEAP_*)
+// 이동: 멀리 보이면 달려든다(CHARGE_*) · 위층 마루로 뛰어오르고(CLIMB_*) · 끊긴 바닥을 뛰어넘는다(GAP_*) — 뛰기는 hop (점프 줄)
 // 맵 4의 기계 보병(mech): 무쇠빛 군복 · 등에 멘 보일러 · 붉은 눈. 경보 전에는 웅크려 잠들어 있다가(dormant)
 //  컷신에서 깨어나(wake) 김을 뿜고 일어서서 순찰한다
 // ─────────────────────────────────────────────────────────────
@@ -41,6 +42,8 @@ class Guard {
       shoutT: -1,                 // 경보를 외친 시간 (-1 = 외치지 않음) — game.js updateAlarm이 잰다
       leapCD: U.rand(1.5, 4), leapRoll: 0,   // 도약 찌르기 재사용 대기 · 다음에 도약을 따져 볼 때까지
       tipPos: null,               // 창끝 (예비동작 반짝임 자리)
+      charging: false,            // 달려드는 중 (CFG.CHARGE_*)
+      hop: null, hopCD: U.rand(0.5, 1.5), hopRoll: 0,   // 위층 · 틈 너머로 뛰기 { phase: crouch|air|land, t, tg, crouch } · 재사용 대기 · 다음에 따져 볼 때까지
     });
     // 그림: 같은 시트를 색만 바꾼 세 벌 중 하나 (ASSETS.enemy)
     if (!this.spr) this.spr = new SpriteAnimator(null, ENEMY_SPRITE);
@@ -173,7 +176,7 @@ class Guard {
     // 잠든 기계 보병은 깨울 때까지 움직이지 않는다 · 컷신 동안 다른 병사는 제자리에 멈춰 선다 (경계 표시만 움직인다)
     if (this.dormant) { this.updateDormant(dt, G); this.updateSprite(dt); return; }
     if (G.mode && G.mode.cine) { this.holdStill(dt, G); this.updateSprite(dt); return; }
-    for (const k of ['stagger', 'atkCD', 'iconPop', 'combatIconT', 'fireTick', 'openT', 'blockT', 'breakT', 'leapCD', 'leapRoll']) if (this[k] > 0) this[k] -= dt;
+    for (const k of ['stagger', 'atkCD', 'iconPop', 'combatIconT', 'fireTick', 'openT', 'blockT', 'breakT', 'leapCD', 'leapRoll', 'hopCD', 'hopRoll']) if (this[k] > 0) this[k] -= dt;
     if (this.callT > 0) {
       this.callT -= dt;
       if (this.callT <= 0 && !this.confused) this.setState('combat', G);
@@ -217,7 +220,13 @@ class Guard {
 
     // 행동
     let move = 0, speed = 0;
-    if (this.stagger > 0) {
+    const wasCharging = this.charging;
+    this.charging = false;
+    // 웅크려 뛰려던 참에 연막에 갇히거나 불붙거나 맞으면 그만둔다 (뛰어오른 뒤에는 그대로 날아간다)
+    if (this.hop && this.hop.phase === 'crouch' && (this.confused || this.burnT > 0 || this.stagger > 0)) this.hop = null;
+    if (this.hop) {
+      this.updateHop(dt, G);
+    } else if (this.stagger > 0) {
       // 경직
     } else if (this.burnT > 0) {
       this.wanderT -= dt;
@@ -260,7 +269,14 @@ class Guard {
       const sameLevel = Math.abs(P.y - this.y) < 50;
       if (sees && sameLevel && adx < CFG.ENEMY_ATTACK_RANGE && this.atkCD <= 0 && G.attackers() < CFG.ENEMY_MAX_ATTACKERS && !P.dead) this.startAttack();
       else if (sees && this.leapReady(P, G)) this.startLeap(P, G);
-      else if (adx > 72 && !this.allyAhead(G)) { move = this.facing; speed = CFG.ENEMY_CHASE; }
+      else if (this.climbReady(P, G)) { /* 위층으로 뛰어오른다 (startHop) */ }
+      else if (adx > 72 && !this.allyAhead(G)) {
+        // 멀리 보이면 달려들고, 가까워지면 늦춘다
+        move = this.facing;
+        this.charging = sees && (adx > CFG.CHARGE_START || (wasCharging && adx > CFG.CHARGE_STOP));
+        speed = this.charging ? (this.mech ? CFG.CHARGE_SPEED_MECH : CFG.CHARGE_SPEED) : CFG.ENEMY_CHASE;
+        if (this.charging && !wasCharging && this.onGround) G.fx.dust(this.x - this.facing * 10, this.y, 3, -this.facing);
+      }
       else if (adx < 50 && sameLevel) { move = -this.facing; speed = 70; }
     }
 
@@ -270,6 +286,12 @@ class Guard {
     const ledge = G.level.edgeStop || (G.level.tall && !(this.state === 'combat' && P.y > this.y + 40));
     const nx = this.x + move * (this.hw + 6);
     if (move && this.onGround && !G.level.supported(nx, this.y) && (ledge || G.level.hotBelow(nx, this.y))) {
+      // 쫓던 연호 쪽 바닥이 끊겼으면 건너편 바닥으로 뛰어넘는다 (붉은 군복 병사 · 맵 1~3 · 6)
+      if (this.state === 'combat' && move === Math.sign(P.x - this.x) && this.canHop(G) && this.hopRoll <= 0) {
+        this.hopRoll = 0.3;
+        const tg = this.gapTarget(G, move);
+        if (tg) this.startHop(tg, CFG.GAP_CROUCH);
+      }
       move = 0;
       if (this.state === 'patrol' && this.waitT <= 0) { this.facing *= -1; this.waitT = U.rand(0.6, 1.4); }
     }
@@ -283,7 +305,7 @@ class Guard {
     if (move && this.onGround && this.hitWall === move && this.state === 'combat') { this.wallT = 0.6; this.wallDir = move; }
     if (this.wallT > 0) { this.wallT -= dt; if (move === this.wallDir) move = 0; }
     // 증기 승강판 굴: 판이 다가오는 동안에는 굴에 들어서지 않고, 걸쳐 서 있었다면 가까운 쪽으로 비켜선다 (지나가는 판이 몸을 가르지 않게)
-    if (this.onGround && !this.atk && this.stagger <= 0 && G.level.lifts.length) {
+    if (this.onGround && !this.atk && !this.hop && this.stagger <= 0 && G.level.lifts.length) {
       const L = G.level, l = L.liftCrossing(this.x, this.y, this.hw, this.h);
       if (l) {
         const ok = (x) => L.fits(x, this.y, this.hw, this.h) && L.supported(x, this.y);
@@ -298,7 +320,7 @@ class Guard {
         if (Math.abs(c - this.x) > 1) { move = Math.sign(c - this.x); speed = CFG.ENEMY_WALK; }
       }
     }
-    const flying = this.atk && this.atk.kind === 'leap' && this.atk.phase === 'air';   // 도약 중에는 뛰어오른 빠르기 그대로
+    const flying = (this.atk && this.atk.kind === 'leap' && this.atk.phase === 'air') || (this.hop && this.hop.phase === 'air');   // 뛰는 중에는 뛰어오른 빠르기 그대로
     if (flying) { /* 포물선 */ }
     else if (this.stagger > 0 || this.atk) this.vx = U.approach(this.vx, 0, 700 * dt);
     else this.vx = U.approach(this.vx, move * speed, 900 * dt);
@@ -396,27 +418,101 @@ class Guard {
     if (!U.chance(CFG.LEAP_CHANCE) || G.attackers() >= CFG.ENEMY_MAX_ATTACKERS) return false;
     return !!this.leapTarget(P, G);
   }
-  // 내려설 자리: 연호 바로 앞. 거리 LEAP_MIN~MAX · 높이 차(위로 LEAP_UP, 아래로 LEAP_DOWN) 안이고, 이 병사의 구역 안이며,
-  // 몸이 들어가고 딛을 곳이 있고(끓는 바닥은 아니고), 포물선 길이 덩어리에 걸리지 않으면 { x, y, T, vx, vy }
+  // 내려설 자리: 연호 바로 앞. 거리 LEAP_MIN~MAX · 높이 차(위로 LEAP_UP, 아래로 LEAP_DOWN) 안이고, 그 자리와 포물선 길이 괜찮으면 { x, y, T, vx, vy }
   leapTarget(P, G) {
     if (P.dead || !P.onGround) return null;
     const dx = P.x - this.x, adx = Math.abs(dx), dy = P.y - this.y;
     if (adx < CFG.LEAP_MIN || adx > CFG.LEAP_MAX || dy < -CFG.LEAP_UP || dy > CFG.LEAP_DOWN) return null;
-    const L = G.level, [lo, hi] = L.arena(this.x), x = P.x - Math.sign(dx) * 18, y = P.y;
-    if (x - this.hw < lo || x + this.hw > hi || !L.fits(x, y, this.hw, this.h) || !L.supported(x, y) || L.hotBelow(x, y - 2)) return null;
-    // 승강판이 오르내리는 굴 안에는 내려서지 않는다 (판이 몸을 가르는 것처럼 보인다)
-    const hw = this.hw, h = this.h;
-    if (L.lifts.some((l) => x + hw > l.x1 && x - hw < l.x2 && y >= l.top - 2 && y <= l.bottom + 2)) return null;
+    const L = G.level, x = P.x - Math.sign(dx) * 18, y = P.y;
+    if (!this.landOK(L, x, y)) return null;
     // 위로 뛸수록 오래 떠 있다 — 꼭대기가 내려설 마루보다 넉넉히 높도록
-    const T = CFG.LEAP_AIR + 0.15 * Math.max(0, -dy) / 150, g = CFG.GRAVITY;
+    return this.jumpArc(L, x, y, CFG.LEAP_AIR + 0.15 * Math.max(0, -dy) / 150);
+  }
+  // 내려설 자리 (x, 발 y): 이 병사의 구역(닫힌 관문 사이) 안이고, 몸이 들어가고 디딜 곳이 있으며, 끓는 바닥이 아니고,
+  // 승강판이 오르내리는 굴 안도 아니다 (판이 몸을 가르는 것처럼 보인다)
+  landOK(L, x, y) {
+    const [lo, hi] = L.arena(this.x), hw = this.hw;
+    if (x - hw < lo || x + hw > hi || !L.fits(x, y, hw, this.h) || !L.supported(x, y) || L.hotBelow(x, y - 2)) return false;
+    return !L.lifts.some((l) => x + hw > l.x1 && x - hw < l.x2 && y >= l.top - 2 && y <= l.bottom + 2);
+  }
+  // 지금 자리에서 (x, y)까지 T초 동안 뛰는 포물선 { x, y, T, vx, vy } — 길이 담장에 걸리거나, 내려설 마루 말고 다른 마루
+  // (아래서 뚫고 오르는 발판)가 몸을 가로지르거나, 내려설 때 아직 오르는 중이면(발판에 위에서 내려서지 못한다) null
+  jumpArc(L, x, y, T) {
+    const g = CFG.GRAVITY, hw = this.hw, h = this.h;
     const vx = (x - this.x) / T, vy = (y - this.y - 0.5 * g * T * T) / T;
-    // 길: 담장에 걸리지 않고, 내려설 마루 말고 다른 마루(아래서 뚫고 오르는 발판)가 몸을 가로지르지 않는다
+    if (vy + g * T < 120) return null;
     const cuts = (px, py) => L.platforms.some((p) => !p.gone && p.y !== y && px + hw > p.x1 && px - hw < p.x2 && p.y > py - h + 2 && p.y < py - 2);
     for (let i = 1; i < 10; i++) {
       const t = (T * i) / 10, px = this.x + vx * t, py = this.y + vy * t + 0.5 * g * t * t;
       if (!L.fits(px, py, hw, h) || cuts(px, py)) return null;
     }
     return { x, y, T, vx, vy };
+  }
+
+  // ── 위층 · 틈 너머로 뛰기 (hop) — 붉은 군복 병사만, 맵 1~3 · 6 (맵 4 · 5는 따로 규칙이 있어 뛰지 않는다)
+  canHop(G) { return !this.rookie && !this.mech && !G.mode && this.hopCD <= 0 && this.onGround && !this.atk; }
+  // 연호가 바로 위층 마루(CLIMB_MIN~CLIMB_UP 위 · 가로 CLIMB_RANGE 안)에 서 있으면 그 마루로 뛰어오를 자리를 찾아 뛴다
+  climbReady(P, G) {
+    if (this.hopRoll > 0 || this.lostT > 1 || !this.canHop(G) || P.dead || !P.onGround) return false;
+    const dy = P.y - this.y;
+    if (dy > -CFG.CLIMB_MIN || dy < -CFG.CLIMB_UP || Math.abs(P.x - this.x) > CFG.CLIMB_RANGE) return false;
+    this.hopRoll = 0.3;
+    const tg = this.climbTarget(P, G);
+    if (tg) this.startHop(tg, CFG.CLIMB_CROUCH);
+    return !!tg;
+  }
+  // 내려설 자리: 연호가 선 마루 위, 지금 자리에서 가로 CLIMB_REACH 안. 연호 옆 70px쯤부터 차례로 따져 본다
+  climbTarget(P, G) {
+    const L = G.level, y = P.y, T = CFG.HOP_AIR + 0.15 * (this.y - y) / 150, xs = [];
+    for (let d = -CFG.CLIMB_REACH; d <= CFG.CLIMB_REACH; d += 16) xs.push(this.x + d);
+    xs.sort((a, b) => Math.abs(Math.abs(a - P.x) - 70) - Math.abs(Math.abs(b - P.x) - 70));
+    for (const x of xs) {
+      if (!this.landOK(L, x, y)) continue;
+      const arc = this.jumpArc(L, x, y, T);
+      if (arc) return arc;
+    }
+    return null;
+  }
+  // 바닥이 끊긴 자리에서 dir 쪽 GAP_MAX 안, 높이 차 GAP_DY 안의 건너편 바닥 (끝에 걸치지 않게 한 걸음 너머까지 디딜 곳이 있어야)
+  gapTarget(G, dir) {
+    const L = G.level;
+    for (let d = 40; d <= CFG.GAP_MAX; d += 10) {
+      const x = this.x + dir * d, y = L.surfaceBelow(x, this.y - CFG.GAP_DY).y;
+      if (Math.abs(y - this.y) > CFG.GAP_DY || !L.supported(x + dir * 10, y) || !this.landOK(L, x, y)) continue;
+      const arc = this.jumpArc(L, x, y, CFG.HOP_AIR + 0.15 * Math.max(0, this.y - y) / 150);
+      if (arc) return arc;
+    }
+    return null;
+  }
+  startHop(tg, crouch) {
+    this.hop = { phase: 'crouch', t: 0, tg, crouch };
+    this.facing = Math.sign(tg.x - this.x) || this.facing;
+    this.vx = 0;
+  }
+  // 웅크려 예고(crouch) → 포물선(air) → 내려서서 잠깐 웅크림(land). 뛰는 순간 길을 다시 따져 막혔으면 그만둔다
+  updateHop(dt, G) {
+    const h = this.hop;
+    h.t += dt;
+    if (h.phase === 'crouch') {
+      this.vx = 0;
+      if (h.t < h.crouch) return;
+      const L = G.level, a = this.landOK(L, h.tg.x, h.tg.y) && this.jumpArc(L, h.tg.x, h.tg.y, h.tg.T);
+      if (!a) { this.hop = null; this.hopCD = 0.6; return; }
+      Object.assign(h, { phase: 'air', t: 0 });
+      this.vx = a.vx; this.vy = a.vy; this.onGround = false; this.plat = null;
+      G.fx.dust(this.x, this.y, 4, -this.facing);
+      SFX.from(this.x, this.y - 40).jump();
+    } else if (h.phase === 'air') {
+      if (this.onGround && h.t > 0.06) {
+        Object.assign(h, { phase: 'land', t: 0 });
+        this.vx = 0;
+        G.fx.dust(this.x - 10, this.y, 3, -1); G.fx.dust(this.x + 10, this.y, 3, 1);
+        SFX.from(this.x, this.y).land();
+      } else if (h.t > 2.5) { this.hop = null; this.hopCD = CFG.HOP_CD[0]; }   // 어딘가에 걸려 내려서지 못했다
+    } else if (h.t >= 0.12) {
+      this.hop = null;
+      this.hopCD = U.rand(CFG.HOP_CD[0], CFG.HOP_CD[1]);
+    }
   }
   startLeap(P, G) {
     const tg = this.leapTarget(P, G);
@@ -468,6 +564,7 @@ class Guard {
     this.openT = Math.max(this.openT, CFG.GUARD_OPEN_TIME);   // 낫이 들어갔다 — 이어지는 연격은 막지 못한다
     // 찌르기는 예비동작 중이거나 3타에 끊기고, 도약 찌르기는 어느 때든 맞으면 끊긴다
     if (this.atk && (A.finisher || this.atk.phase === 'windup' || this.atk.kind === 'leap')) this.atk = null;
+    this.hop = null;   // 뛰려던 참 · 뛰는 중에 맞으면 그대로 떨어진다
     this.spr.play('hit', true);
     this.vx = dir * A.knock;
     if (A.finisher) this.vy = -250;
@@ -498,7 +595,7 @@ class Guard {
   }
 
   die(G, kind) {
-    this.dead = true; this.deadT = 0; this.hp = 0; this.atk = null; this.killedBy = kind;
+    this.dead = true; this.deadT = 0; this.hp = 0; this.atk = null; this.hop = null; this.killedBy = kind;
     this.spr.play('death', true);
     SFX.from(this.x, this.y - 60).enemyDie(this.mech ? 'metal' : 'flesh');
     const j = this.jointPos || { x: this.x, y: this.y - 60 };
@@ -517,12 +614,13 @@ class Guard {
       if (a.phase === 'air') return [this.vy < 0 ? 'rise' : 'fall'];
       return [a.phase === 'land' ? 'slam' : 'recover', 1 / CFG.LEAP_RECOVER * 3];
     }
+    if (this.hop) return this.hop.phase === 'air' ? [this.vy < 0 ? 'rise' : 'fall'] : ['crouch'];
     if (a) return [a.phase, a.phase === 'windup' ? 2 / CFG.ENEMY_WINDUP : a.phase === 'thrust' ? 3 / CFG.ENEMY_THRUST : 3 / CFG.ENEMY_RECOVER];
     if (!this.onGround) return [this.vy < 0 ? 'rise' : 'fall'];
     if (this.stagger > 0 || this.breakT > 0) return ['hit'];
     const v = Math.abs(this.vx), moving = v > 12;
     if (this.burnT > 0) return moving ? ['chase', 16] : ['hit'];
-    if (this.state === 'combat' && !this.confused) return moving ? ['chase', U.clamp(v * 0.09, 8, 16)] : ['ready'];
+    if (this.state === 'combat' && !this.confused) return moving ? ['chase', U.clamp(v * 0.09, 8, 20)] : ['ready'];
     return moving ? ['walk', U.clamp(v * 0.15, 5, 14)] : ['idle'];
   }
   updateSprite(dt) {
@@ -670,10 +768,10 @@ class Guard {
     };
     for (let i = 0; i < list.length; i++) {
       const a = list[i];
-      if (a.dead || a.dormant || a.flyer) continue;   // 하늘을 나는 매는 js/flyer.js가 따로 벌린다
+      if (a.dead || a.dormant || a.flyer || (a.hop && a.hop.phase === 'air')) continue;   // 하늘을 나는 매는 js/flyer.js가 따로 벌린다 · 뛰는 중인 병사는 밀지 않는다
       for (let j = i + 1; j < list.length; j++) {
         const b = list[j];
-        if (b.dead || b.dormant || b.flyer) continue;
+        if (b.dead || b.dormant || b.flyer || (b.hop && b.hop.phase === 'air')) continue;
         const dx = b.x - a.x;
         if (Math.abs(dx) > 30 || Math.abs(a.y - b.y) > 20) continue;
         const push = (30 - Math.abs(dx)) * 9 * dt * (dx >= 0 ? 1 : -1);
